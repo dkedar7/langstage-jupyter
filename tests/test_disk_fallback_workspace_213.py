@@ -101,8 +101,14 @@ def test_unpinned_falls_back_to_the_cwd_as_before(tmp_path, monkeypatch, offline
 
 
 def test_the_offline_serving_root_is_the_workspace(pinned, monkeypatch):
-    """An absolute path inside the pinned workspace is placed against it offline."""
+    """An absolute path inside the pinned workspace is placed against it offline.
+
+    Direct mode: in virtual mode a leading ``/`` is root-relative on POSIX (gh #203),
+    like the virtual file tools. A Windows drive path is a host path in either mode."""
+    import langstage_jupyter.config as cfg
+
     project, _ = pinned
+    monkeypatch.setattr(cfg, "VIRTUAL_MODE", False)  # conftest restores it too
     monkeypatch.setattr(nt, "_SERVING_ROOT", None)
     nt._REPORTED_ROOTS.clear()
     assert os.path.normcase(nt._serving_root()) == os.path.normcase(str(project.resolve()))
