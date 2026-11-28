@@ -15,7 +15,9 @@ the contents API (resolved against the *server's root_dir*): whenever those two
 differed — precisely the documented manual-config flow — the agent read one file
 and wrote another, edits vanished, and ``execute_cell`` crashed with a raw
 ``IndexError``. Both primitives fall back to the local filesystem together, so the
-read and the write can never disagree about which file they mean.
+read and the write can never disagree about which file they mean. On disk, paths
+resolve against the workspace the file tools use (``langstage_core.workspace_root()``:
+the pinned workspace, else the cwd), so the two can't split either (gh #213).
 
 That fallback is ONLY for an unreachable server (a connection error). A server
 that answers is the authority even when it refuses: a 401/403 (wrong or stale
@@ -173,12 +175,41 @@ def _known_root() -> Optional[str]:
     return _SERVING_ROOT or _REPORTED_ROOTS.get(JUPYTER_SERVER_URL)
 
 
+def _disk_root() -> str:
+    """The directory the disk fallback reads and writes when no server is listening.
+
+    The workspace the agent's file tools use: ``langstage_core.workspace_root()``,
+    which is a pinned ``LANGSTAGE_WORKSPACE_ROOT`` / ``workspace.root`` or else the
+    process cwd. Resolving against the bare cwd split a headless ``--ask`` turn: the
+    notebook landed in the directory it ran from while ``ls`` and ``read_file`` looked
+    in the pinned workspace, and both reported success (gh #213). With a server
+    running, the launcher serves that same workspace (gh #150)."""
+    try:
+        from langstage_core import workspace_root
+
+        return str(workspace_root())
+    except Exception:  # an older or broken core: the cwd, as before
+        return os.getcwd()
+
+
+def _disk_path(notebook_path: str) -> str:
+    """A confined, root-relative notebook path as a host path under :func:`_disk_root`.
+
+    The tools pass paths through :func:`_confine` first, so they arrive root-relative.
+    An absolute host path from a direct caller is used as it is."""
+    if os.path.isabs(notebook_path.strip()):
+        return notebook_path.strip()
+    rel = _norm(notebook_path)
+    root = _disk_root()
+    return os.path.join(root, *rel.split("/")) if rel else root
+
+
 def _serving_root() -> Optional[str]:
     """The absolute directory the contents API serves, or None if it can't be learned.
 
     In the server's process the extension recorded it. From another process the
     server is asked once (``/langstage-jupyter/health``). With no server listening it
-    is the process cwd, the directory the disk fallback reads and writes."""
+    is :func:`_disk_root`, the directory the disk fallback reads and writes."""
     if _SERVING_ROOT:
         return _SERVING_ROOT
     if JUPYTER_SERVER_URL in _REPORTED_ROOTS:
@@ -190,7 +221,7 @@ def _serving_root() -> Optional[str]:
             timeout=_HTTP_TIMEOUT,
         )
     except requests.RequestException as e:
-        return os.getcwd() if _unreachable(e) else None
+        return _disk_root() if _unreachable(e) else None
     root = None
     if getattr(resp, "status_code", None) == 200:
         try:
@@ -400,7 +431,7 @@ def _load_notebook(notebook_path: str) -> nbformat.NotebookNode:
         raise _refused(resp, "reading", notebook_path)
 
     try:
-        return nbformat.read(notebook_path, as_version=4)
+        return nbformat.read(_disk_path(notebook_path), as_version=4)
     except FileNotFoundError as e:
         raise NotebookNotFound(notebook_path) from e
 
@@ -439,7 +470,7 @@ def _ensure_parent_dirs(notebook_path: str) -> None:
     except requests.RequestException as e:
         if not _unreachable(e):
             raise _request_failed(e, "creating directory", parent) from e
-        os.makedirs(parent, exist_ok=True)
+        os.makedirs(_disk_path(parent), exist_ok=True)
 
 
 def _save_notebook(nb: nbformat.NotebookNode, notebook_path: str) -> None:
@@ -466,10 +497,9 @@ def _save_notebook(nb: nbformat.NotebookNode, notebook_path: str) -> None:
     # Ensure the parent exists so a notebook in a not-yet-created subdirectory writes
     # cleanly instead of raising an uncaught FileNotFoundError (gh #97). No-op for a
     # bare filename or an already-present dir.
-    parent = os.path.dirname(notebook_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    nbformat.write(nb, notebook_path)
+    target = _disk_path(notebook_path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    nbformat.write(nb, target)
 
 
 def _notebook_exists(notebook_path: str) -> bool:
@@ -480,7 +510,7 @@ def _notebook_exists(notebook_path: str) -> bool:
     except requests.RequestException as e:
         if not _unreachable(e):
             raise _request_failed(e, "checking", notebook_path) from e
-        return os.path.exists(notebook_path)
+        return os.path.exists(_disk_path(notebook_path))
     if resp.status_code == 200:
         return True
     if resp.status_code == 404:
