@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.59 - 2026-11-28
+
+### Fixed
+- **Without a Jupyter server, notebook tools use the pinned workspace** (gh #213).
+  Headless `--ask` and `--verify` never start a server, so the notebook tools fall
+  back to the local disk. That fallback resolved paths against the process cwd and
+  ignored a pinned `LANGSTAGE_WORKSPACE_ROOT` / `workspace.root`. The same agent's
+  file tools used the pinned workspace, so `create_notebook` wrote into whatever
+  directory the turn ran from while `ls` and `read_file` looked in the project, and
+  both reported success.
+  - Reads, writes, existence checks and new parent folders now resolve against
+    `langstage_core.workspace_root()`, the root the file tools use: the pinned
+    workspace, else the cwd as before.
+  - Offline, an absolute path is placed against that same root, and `..` is still
+    refused.
+
 ## 0.6.58 - 2026-11-26
 
 ### Fixed
