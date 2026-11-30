@@ -13,6 +13,7 @@ this module keeps only the thin session/pump wrappers. The AG-UI runtime is a
 base dependency (core's ``[agui]`` extra), so ``ensure_agui_available`` is a
 belt-and-suspenders guard rather than an opt-in gate.
 """
+import contextvars
 from typing import Any, AsyncIterator, Callable, Dict, Optional
 
 _IMPORT_HINT = 'the AG-UI path needs the agui extra: pip install "langstage-jupyter[agui]"'
@@ -95,6 +96,82 @@ async def _anext_or_cancel(
             return None
 
 
+class _AgentLoop:
+    """The one event loop every sidebar turn runs on, owned by a daemon thread (gh #215).
+
+    A loop per turn, closed afterwards, broke every turn after the first for a
+    ``ChatOpenAI``-based agent with "RuntimeError: Event loop is closed": the OpenAI
+    SDK's cached async HTTP client keeps its connection pool bound to the loop that
+    first used it. The handler runs each turn in a worker thread, not necessarily the
+    same one, so a per-thread loop (langstage-hermes's fix) isn't enough here: one
+    loop, on its own thread, serves every turn of every sidebar.
+
+    Tasks are tagged with the turn that created them (a context variable read by the
+    loop's task factory), so ending one turn cancels only that turn's tasks and never
+    another sidebar's turn running on the same loop.
+    """
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._loop: Any = None
+        self._thread: Any = None
+        self._turn_tasks: Dict[object, set] = {}  # touched only on the loop's thread
+
+    def get(self) -> Any:
+        import asyncio
+        import threading
+
+        with self._lock:
+            alive = self._thread is not None and self._thread.is_alive()
+            if self._loop is None or self._loop.is_closed() or not alive:
+                loop = asyncio.new_event_loop()
+                loop.set_task_factory(self._task_factory)
+                ready = threading.Event()
+
+                def run() -> None:
+                    asyncio.set_event_loop(loop)
+                    loop.call_soon(ready.set)
+                    loop.run_forever()
+
+                thread = threading.Thread(target=run, name="langstage-jupyter-agent-loop", daemon=True)
+                thread.start()
+                ready.wait()
+                self._loop, self._thread = loop, thread
+            return self._loop
+
+    def _task_factory(self, loop: Any, coro: Any, **kwargs: Any) -> Any:
+        import asyncio
+
+        context = kwargs.get("context")
+        turn = context.get(_TURN) if context is not None else _TURN.get()
+        task = asyncio.Task(coro, loop=loop, **kwargs)
+        if turn is not None:
+            tasks = self._turn_tasks.setdefault(turn, set())
+            tasks.add(task)
+            task.add_done_callback(lambda t, turn=turn: self._forget(turn, t))
+        return task
+
+    def _forget(self, turn: object, task: Any) -> None:
+        tasks = self._turn_tasks.get(turn)
+        if tasks is not None:
+            tasks.discard(task)
+            if not tasks:
+                del self._turn_tasks[turn]
+
+    def pending(self, turn: object) -> list:
+        """This turn's unfinished tasks. Call on the loop's thread."""
+        return [t for t in self._turn_tasks.get(turn, ()) if not t.done()]
+
+
+_AGENT_LOOP = _AgentLoop()
+
+
+# Which turn the running task belongs to; read by ``_AgentLoop._task_factory``.
+_TURN: contextvars.ContextVar = contextvars.ContextVar("langstage_jupyter_turn", default=None)
+
+
 def stream_updates_sync(
     agent: Any,
     message: str,
@@ -107,8 +184,10 @@ def stream_updates_sync(
     """Sync bridge: pump the async AG-UI generator one chunk at a time.
 
     ``AgentWrapper.execute`` is a sync generator that the server handler runs in a
-    worker thread (no running event loop), so a fresh loop here is safe and keeps
-    streaming lazy (yield per chunk, not collect-then-yield).
+    worker thread. Each step runs on the shared agent loop (``_AgentLoop``, gh #215)
+    and the worker thread blocks on its result, so streaming stays lazy (yield per
+    chunk, not collect-then-yield) and model clients that cache an async HTTP pool
+    keep working from one turn to the next.
 
     ``should_cancel`` (the sidebar's Stop, gh #200) is checked WHILE each frame is
     awaited. When it fires, the in-flight run is cancelled at once, ``CANCELLED_FRAME``
@@ -119,18 +198,35 @@ def stream_updates_sync(
     """
     import asyncio
 
-    loop = asyncio.new_event_loop()
+    loop = _AGENT_LOOP.get()
+    turn = object()
     agen = agui_stream_updates(agent, message, thread_id, resume=resume)
+    inflight: list = []
+
+    def run(make: Callable[[], Any]) -> Any:
+        """Run one step of this turn on the agent loop and wait for its result."""
+
+        async def step() -> Any:
+            _TURN.set(turn)  # tasks the step creates belong to this turn
+            return await make()
+
+        fut = asyncio.run_coroutine_threadsafe(step(), loop)
+        inflight[:] = [fut]
+        try:
+            return fut.result()
+        finally:
+            inflight.clear()
+
     try:
         while True:
             try:
                 if should_cancel is None:
-                    yield loop.run_until_complete(agen.__anext__())
+                    yield run(agen.__anext__)
                     continue
                 if should_cancel():
                     yield dict(CANCELLED_FRAME)
                     break
-                frame = loop.run_until_complete(_anext_or_cancel(agen, should_cancel, poll_interval))
+                frame = run(lambda: _anext_or_cancel(agen, should_cancel, poll_interval))
             except StopAsyncIteration:
                 break
             if frame is None:
@@ -138,30 +234,37 @@ def stream_updates_sync(
                 break
             yield frame
     finally:
-        _close_quietly(loop, agen)
+        for fut in inflight:  # a step still running when the consumer went away
+            fut.cancel()
+        _close_quietly(loop, agen, turn)
 
 
-def _close_quietly(loop: Any, agen: Any) -> None:
+_TEARDOWN_TIMEOUT = 10.0
+
+
+def _close_quietly(loop: Any, agen: Any, turn: object) -> None:
     """Tear the turn down without "Task was destroyed but it is pending!" noise (gh #200).
 
-    Cancel every still-pending task (the ag-ui run driving the graph) and let it
-    unwind FIRST. Only then ``aclose()`` the generator: closing it while the run task
-    is still driving it raises "aclose(): asynchronous generator is already running".
-    Then shut down async generators and close the loop.
+    Cancel THIS turn's still-pending tasks (the ag-ui run driving the graph) and let
+    them unwind FIRST. Only then ``aclose()`` the generator: closing it while the run
+    task is still driving it raises "aclose(): asynchronous generator is already
+    running". The shared loop stays open for the next turn (gh #215), and other
+    turns' tasks on it are left alone.
     """
     import asyncio
 
-    try:
-        pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+    async def teardown() -> None:
+        pending = _AGENT_LOOP.pending(turn)
         for task in pending:
             task.cancel()
         if pending:
-            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-    except Exception:  # noqa: BLE001 - best-effort teardown
-        pass
-    for step in (agen.aclose, loop.shutdown_asyncgens):
+            await asyncio.gather(*pending, return_exceptions=True)
         try:
-            loop.run_until_complete(step())
+            await agen.aclose()
         except Exception:  # noqa: BLE001 - best-effort teardown
             pass
-    loop.close()
+
+    try:
+        asyncio.run_coroutine_threadsafe(teardown(), loop).result(timeout=_TEARDOWN_TIMEOUT)
+    except Exception:  # noqa: BLE001 - best-effort teardown
+        pass
