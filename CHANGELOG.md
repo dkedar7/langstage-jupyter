@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.60 - 2026-11-30
+
+### Fixed
+- **Every turn after the first works with OpenAI-compatible models** (gh #215).
+  Each sidebar turn, and each resume after **Approve**, ran on a fresh event loop
+  that was closed afterwards. The OpenAI SDK, which `ChatOpenAI` uses for OpenAI,
+  OpenRouter, vLLM, Ollama and other OpenAI-compatible servers, caches its async
+  HTTP client with the connection pool bound to the loop that first used it. So
+  every turn after the first failed with `RuntimeError: Event loop is closed`,
+  including the turn that runs an approved tool.
+  - All turns now run on one long-lived event loop on its own background thread.
+  - Stop still cancels the turn at once (gh #200), and it cancels only that turn:
+    another sidebar's turn on the same loop keeps running.
+
 ## 0.6.59 - 2026-11-28
 
 ### Fixed
