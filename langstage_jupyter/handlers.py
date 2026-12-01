@@ -153,6 +153,7 @@ class ChatHandler(APIHandler):
             focused_widget = data.get("focused_widget", "")
             selected_text = data.get("selected_text", "")
             selection_metadata = data.get("selection_metadata", "")
+            active_cell = data.get("active_cell")
 
             # `not message` alone lets a truthy non-string (int / object / array)
             # through to UserMessage construction, where Pydantic raises deep in the
@@ -175,7 +176,8 @@ class ChatHandler(APIHandler):
                 "current_directory": current_directory,
                 "focused_widget": focused_widget,
                 "selected_text": selected_text,
-                "selection_metadata": selection_metadata
+                "selection_metadata": selection_metadata,
+                "active_cell": active_cell,
             }
 
             # Stream response

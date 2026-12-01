@@ -35,6 +35,37 @@ def not_loaded_message(load_error: Optional[str]) -> str:
     return f"Agent not loaded. Set the agent ({AGENT_SETTING_HINT}), then press Reload agent."
 
 
+_CELL_TYPES = ("code", "markdown", "raw")
+
+
+def describe_active_cell(cell: Any) -> str:
+    """The context line naming the notebook cell the cursor is in, or ``""``.
+
+    The sidebar sends ``{"index", "cell_type", "execution_count", "has_error"}``
+    with every message while a notebook is focused (gh #217), so "this cell" can
+    be resolved without the user counting cells. Anything malformed is dropped
+    rather than guessed at: the line is a hint, not a requirement.
+    """
+    if not isinstance(cell, dict):
+        return ""
+    index = cell.get("index")
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        return ""
+    cell_type = cell.get("cell_type")
+    if cell_type not in _CELL_TYPES:
+        cell_type = "code"
+    details = [cell_type]
+    if cell_type == "code":
+        count = cell.get("execution_count")
+        if isinstance(count, int) and not isinstance(count, bool):
+            details.append(f"execution_count {count}")
+        else:
+            details.append("not run yet")
+        if cell.get("has_error") is True:
+            details.append("last run raised an error")
+    return f"Active cell: index {index} ({', '.join(details)})"
+
+
 class AgentWrapper:
     """Wrapper class for LangGraph agent."""
 
@@ -339,6 +370,10 @@ class AgentWrapper:
                     location_info = f" from lines {line_range}"
 
             context_parts.append(f"User has selected the following text{location_info}:\n```\n{selected}\n```")
+
+        active = describe_active_cell(context.get("active_cell"))
+        if active:
+            context_parts.append(active)
 
         if context_parts:
             return f"{message}\n\n" + "\n".join(context_parts)

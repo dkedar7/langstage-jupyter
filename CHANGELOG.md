@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.61 - 2026-12-01
+
+### Added
+- **The agent knows which cell is active** (gh #217). Each message sent while a
+  notebook is focused now ends with a line such as
+  `Active cell: index 1 (code, execution_count 2, last run raised an error)`, whether
+  or not any text is selected. Before, the cell's index reached the agent only as a
+  side effect of a selection, so "why did this cell fail?" with the cursor merely in
+  the cell left it guessing. The bundled agent's prompt says "this cell" means the
+  active cell and to read it with `read_cell` and `read_cell_outputs` first. Custom
+  agents get the same line in the message; nothing else changes on the wire.
+
 ## 0.6.60 - 2026-11-30
 
 ### Fixed
