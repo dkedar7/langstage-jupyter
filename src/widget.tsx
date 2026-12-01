@@ -6,6 +6,7 @@ import { NotebookPanel } from '@jupyterlab/notebook';
 import { postStream, requestAPI } from './handler';
 import { AgentWriteTracker, candidatePaths, reloadOpenDocument } from './reload';
 import { saveOpenNotebooks, saveOutcomesNote } from './save';
+import { ActiveCellInfo, describeActiveCell } from './activeCell';
 import {
   displayArgs,
   editDecisions,
@@ -561,6 +562,9 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
     // Get text selection from notebook or editor
     let selectedText = '';
     let selectionMetadata = '';
+    // The notebook cell the cursor is in, sent with or without a selection so
+    // "why did this cell fail?" names a cell (gh #217).
+    let activeCellInfo: ActiveCellInfo | null = null;
     if (shell && shell.currentWidget) {
       const current = shell.currentWidget;
 
@@ -568,6 +572,12 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
       if (current instanceof NotebookPanel) {
         const notebook = current.content;
         const activeCell = notebook.activeCell;
+        if (activeCell && notebook.activeCellIndex >= 0) {
+          activeCellInfo = describeActiveCell(
+            notebook.activeCellIndex,
+            activeCell.model.toJSON() as any
+          );
+        }
 
         if (activeCell && activeCell.editor) {
           const editor = activeCell.editor;
@@ -639,7 +649,8 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
         current_directory: currentDirectory,
         focused_widget: focusedWidget,
         selected_text: selectedText,
-        selection_metadata: selectionMetadata
+        selection_metadata: selectionMetadata,
+        active_cell: activeCellInfo
       });
       await readTurnStream(response, assistantMessageId, 'Chat');
     } catch (error) {
