@@ -365,6 +365,57 @@ def _redact_token_args(args):
 SERVE_CHECK_ROUTE = "langstage-jupyter"
 
 
+def _opens_no_browser(args):
+    """True when the passthrough args stop JupyterLab opening a browser."""
+    for a in args:
+        if a == "--no-browser":
+            return True
+        name, sep, value = a.partition("=")
+        if sep and name.endswith(".open_browser") and value.strip().lower() in ("false", "0"):
+            return True
+    return False
+
+
+def _no_browser_login_hint(server_url, token, stream=None):
+    """The login line for ``--no-browser`` with a launcher-minted token (gh #219).
+
+    JupyterLab prints ``?token=...`` for a token given on its command line, and the
+    banner and ``Launching:`` line hide it (gh #109), so nothing on screen let the user
+    in. On a terminal the full URL is shown once, as plain ``jupyter lab --no-browser``
+    does; redirected output (logs, CI) gets a pointer without the secret.
+    """
+    stream = sys.stderr if stream is None else stream
+    try:
+        tty = stream.isatty()
+    except (AttributeError, ValueError):
+        tty = False
+    if tty:
+        return f"Open: {server_url}/lab?token={token}"
+    return "Token hidden; run 'jupyter server list' for the login URL."
+
+
+def _child_env(env=None):
+    """The environment for the ``jupyter lab`` child (gh #220).
+
+    The launcher has already printed the deprecation note for each legacy
+    ``DEEPAGENT_*`` variable it resolved; the child's server extension resolves the same
+    config again and would print it a second time. Each of those values is mirrored to
+    its canonical ``LANGSTAGE_*`` name (when that isn't set), so the child reads the
+    same value under the canonical name, silently. Legacy variables the launcher didn't
+    read still get their one note in the child.
+    """
+    env = dict(os.environ if env is None else env)
+    try:
+        from langstage_core.host import config as core_config
+    except ImportError:  # pragma: no cover - core always ships host.config
+        return env
+    for legacy in sorted(getattr(core_config, "_warned_legacy_env", ())):
+        canonical, _ = core_config._env_pair(legacy)
+        if canonical != legacy and legacy in env and canonical not in env:
+            env[canonical] = env[legacy]
+    return env
+
+
 def _summarize_sse(lines):
     """Reduce a ``/chat`` SSE stream to ``(chunk_count, saw_complete, error, saw_interrupt)``.
 
@@ -1536,11 +1587,13 @@ def main():
     # contradict the banner's "(hidden for security)" by leaking it in cleartext on
     # the very next line (gh #109) — the subprocess below still gets the real args.
     safe_print(f"Launching: {' '.join(_redact_token_args(jupyter_args))}\n")
+    if user_token is None and from_ is None and _opens_no_browser(args):
+        safe_print(_no_browser_login_hint(server_url, token), file=sys.stderr)
     try:
         # Propagate JupyterLab's exit code — otherwise a startup failure (port in use,
         # a fatal config error, the root guard) exits the launcher 0, so `set -e`, CI
         # steps, systemd, and `langstage-jupyter && next` all think it succeeded (gh #62).
-        result = _run_child(jupyter_args, env=os.environ)
+        result = _run_child(jupyter_args, env=_child_env())
         # ...except 2: JupyterLab's argparse exits 2 on a bad passthrough flag, and the
         # family reserves 2 for "paused on a HITL interrupt" (ADR 0007), so a failed
         # launch must never read as a pause. Map it to 1 (failure).

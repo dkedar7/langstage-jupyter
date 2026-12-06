@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.62 - 2026-12-05
+
+### Fixed
+- **`--no-browser` gives you a way to log in** (gh #219). With the token the launcher
+  generates, the banner and `Launching:` line hide it and JupyterLab prints
+  `?token=...`, so `langstage-jupyter --no-browser` showed a login page and no token.
+  On a terminal the launcher now prints `Open: http://localhost:PORT/lab?token=...`
+  once to stderr, as plain `jupyter lab --no-browser` does. When stderr isn't a
+  terminal (logs, CI) it prints a pointer instead, without the token:
+  `run 'jupyter server list' for the login URL`. A token you set yourself isn't echoed.
+- **A legacy `DEEPAGENT_*` variable's deprecation note prints once** (gh #220). The
+  `jupyter lab` child resolved the config again and printed the same note in the
+  middle of the server log. The child now also gets each such value under its
+  `LANGSTAGE_*` name, so it reads it silently.
+
 ## 0.6.61 - 2026-12-01
 
 ### Added
