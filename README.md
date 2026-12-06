@@ -87,7 +87,7 @@ That's it! The launcher will:
 **Using custom arguments:**
 ```bash
 # All jupyter lab arguments are supported
-langstage-jupyter --no-browser
+langstage-jupyter --no-browser   # prints the login URL (Open: ...) on a terminal
 langstage-jupyter --port 8889
 
 # Pick the agent right from the launcher (same spec format as every
