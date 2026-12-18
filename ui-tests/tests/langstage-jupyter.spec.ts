@@ -95,12 +95,12 @@ test('a multi-line user message keeps its line breaks and indentation', async ({
   ];
   await sendInHealthyChat(page, lines.join('\n'));
 
-  const text = page
-    .locator('.deepagents-message-user .deepagents-user-text')
+  // innerText is what's on screen: collapsed white-space reads as one line.
+  const bubble = page
+    .locator('.deepagents-message-user .deepagents-message-content')
     .filter({ hasText: 'Why does this fail?' });
-  await expect(text).toBeVisible();
-  expect(await text.innerText()).toBe(lines.join('\n'));
-  expect(await text.evaluate(el => getComputedStyle(el).whiteSpace)).toBe('pre-wrap');
+  await expect(bubble).toBeVisible();
+  expect((await bubble.innerText()).trim()).toBe(lines.join('\n'));
 });
 
 // ── gh #160: an open notebook tab follows what the agent writes ─────────────────
