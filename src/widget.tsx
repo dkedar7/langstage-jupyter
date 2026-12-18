@@ -863,7 +863,8 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
                 {message.role === 'assistant' ? (
                   <ReactMarkdown>{message.content}</ReactMarkdown>
                 ) : (
-                  message.content
+                  // gh #225: keep the line breaks and indentation the user typed
+                  <div className="deepagents-user-text">{message.content}</div>
                 )}
               </div>
             </div>

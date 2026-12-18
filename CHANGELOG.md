@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.63 - 2026-12-18
+
+### Fixed
+- **A multi-line message keeps its line breaks in the sidebar** (gh #225). A message
+  typed with Shift+Enter, such as a pasted traceback or a few lines of code, was sent
+  with its line breaks, but the YOU bubble showed it as one run-on paragraph and
+  dropped leading spaces. The bubble now shows the text as typed. Assistant replies,
+  which render as markdown, are unchanged.
+
 ## 0.6.62 - 2026-12-05
 
 ### Fixed

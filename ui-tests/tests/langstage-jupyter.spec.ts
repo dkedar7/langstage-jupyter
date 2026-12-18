@@ -79,6 +79,30 @@ test('chat sidebar connects to the agent and renders a reply', async ({
   ).toBeVisible({ timeout: 30_000 });
 });
 
+// ── gh #225: a multi-line user message keeps its line breaks ────────────────────
+//
+// Shift+Enter puts line breaks in the message, and it is sent with them. The YOU
+// bubble used to collapse them (and leading spaces) into one run-on paragraph.
+
+test('a multi-line user message keeps its line breaks and indentation', async ({
+  page
+}) => {
+  const lines = [
+    'Why does this fail?',
+    'Traceback (most recent call last):',
+    '  File "<stdin>", line 1, in <module>',
+    "KeyError: 'Oct'"
+  ];
+  await sendInHealthyChat(page, lines.join('\n'));
+
+  // innerText is what's on screen: collapsed white-space reads as one line.
+  const bubble = page
+    .locator('.deepagents-message-user .deepagents-message-content')
+    .filter({ hasText: 'Why does this fail?' });
+  await expect(bubble).toBeVisible();
+  expect((await bubble.innerText()).trim()).toBe(lines.join('\n'));
+});
+
 // ── gh #160: an open notebook tab follows what the agent writes ─────────────────
 //
 // When an agent tool writes a notebook that is open in a tab, the tab must reload

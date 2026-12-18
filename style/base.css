@@ -313,6 +313,13 @@
   font-family: var(--da-font-sans);
 }
 
+/* A user message is plain text: keep its line breaks and leading spaces (gh #225).
+   Assistant markdown keeps normal white-space so its paragraphs don't double-space. */
+.deepagents-user-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Readable spacing for markdown paragraphs */
 .deepagents-message-assistant .deepagents-message-content p {
   margin: 0.3em 0;
