@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.64 - 2026-12-20
+
+### Fixed
+- **Math in a reply is typeset, and its backslashes are kept** (gh #227). The sidebar
+  rendered replies as plain markdown, where `\(` and `\[` are escapes, so a real
+  model's `\( 17 + 25 \)` showed as `( 17 + 25 )`, and `\[ … \]` / `$$ … $$` were never
+  typeset. Formulas are now typeset with JupyterLab's own MathJax, the typesetter
+  notebook markdown cells use, so the sidebar adds no math library. A single `$`
+  ("$5 and $10") stays text, code is untouched, and a delimiter that isn't math, such as
+  the citation `\[1\]`, keeps its backslashes. Without MathJax, each formula shows as
+  the exact source. The formula detection is the web stage's (langstage gh #233).
+  `@jupyterlab/rendermime` and `mdast-util-from-markdown` are now declared
+  dependencies. Both were already installed (by JupyterLab and react-markdown), so
+  nothing new is downloaded.
+
 ## 0.6.63 - 2026-12-18
 
 ### Fixed

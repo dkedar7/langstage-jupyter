@@ -320,6 +320,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Math in replies (gh #227): display math on its own line, wide formulas scroll. */
+.deepagents-message-content .math-wrap-display {
+  display: block;
+  margin: 0.5em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
 /* Readable spacing for markdown paragraphs */
 .deepagents-message-assistant .deepagents-message-content p {
   margin: 0.3em 0;
