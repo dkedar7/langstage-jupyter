@@ -103,6 +103,46 @@ test('a multi-line user message keeps its line breaks and indentation', async ({
   expect((await bubble.innerText()).trim()).toBe(lines.join('\n'));
 });
 
+// ── gh #227: math in a reply is typeset, and nothing else is rewritten ───────────
+//
+// Rendered as plain markdown, `\(` and `\[` are backslash escapes, so a real
+// model's `\( 17 + 25 \)` showed as `( 17 + 25 )` and nothing was typeset. Now
+// JupyterLab's own MathJax (what notebook markdown cells use) typesets each formula.
+
+test('math in a reply is typeset with JupyterLab MathJax; prices and citations stay text', async ({
+  page
+}) => {
+  const reply = String.raw`The result of \( 17 + 25 \) is \( 42 \). Variance: \[ \sigma^2 = \frac{1}{n}\sum_i (x_i - \bar{x})^2 \] and $$E = mc^2$$. It costs $5 and $10, see \[1\]. Hostile: \( \href{javascript:alert(1)}{x} \)`;
+  await stubStream(page, CHAT_URL, [
+    { status: 'streaming', chunk: reply, node: 'model', message_id: 'm1' },
+    { status: 'complete', outcome: 'complete' }
+  ]);
+  await sendInHealthyChat(page, 'hi');
+
+  const bubble = page
+    .locator('.deepagents-message-assistant .deepagents-message-content')
+    .filter({ hasText: 'The result of' });
+  await expect(bubble).toBeVisible({ timeout: 15_000 });
+
+  // Five formulas: two inline, \[ \], $$ $$, and the hostile one. A single $ is never math.
+  await expect(bubble.locator('mjx-container')).toHaveCount(5, { timeout: 30_000 });
+  await expect(bubble.locator('.math-wrap-display mjx-container')).toHaveCount(2);
+
+  const shown = await bubble.innerText();
+  expect(shown).not.toContain('( 17 + 25 )');
+  expect(shown).toContain('It costs $5 and $10');
+  expect(shown).toContain(String.raw`\[1\]`); // a citation keeps its backslashes
+
+  // Untrusted TeX can't make a live javascript: link.
+  expect(
+    await bubble.evaluate(el =>
+      Array.from(el.querySelectorAll('[href]')).filter(a =>
+        (a.getAttribute('href') || '').trim().toLowerCase().startsWith('javascript')
+      ).length
+    )
+  ).toBe(0);
+});
+
 // ── gh #160: an open notebook tab follows what the agent writes ─────────────────
 //
 // When an agent tool writes a notebook that is open in a tab, the tab must reload
