@@ -5,6 +5,7 @@ import {
 import { ICommandPalette } from '@jupyterlab/apputils';
 import { LabIcon } from '@jupyterlab/ui-components';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
+import { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { ChatWidget } from './widget';
 import { chatIconSvgstr } from './icons';
 
@@ -28,16 +29,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
   id: 'langstage-jupyter:plugin',
   description: 'A JupyterLab extension for LangStage chat interface',
   autoStart: true,
-  optional: [ICommandPalette, IFileBrowserFactory],
+  optional: [ICommandPalette, IFileBrowserFactory, IRenderMimeRegistry],
   activate: (
     app: JupyterFrontEnd,
     palette: ICommandPalette | null,
-    browserFactory: IFileBrowserFactory | null
+    browserFactory: IFileBrowserFactory | null,
+    rendermime: IRenderMimeRegistry | null
   ) => {
     console.log('JupyterLab extension langstage-jupyter is activated!');
 
     // Create widget immediately on startup
-    const widget = new ChatWidget(app.shell, browserFactory);
+    // Math in replies uses the typesetter notebook markdown cells use (gh #227).
+    const widget = new ChatWidget(app.shell, browserFactory, rendermime?.latexTypesetter ?? null);
     widget.id = 'deepagents-chat';
     widget.title.label = ''; // Remove label from sidebar, show only icon
     widget.title.icon = chatIcon;

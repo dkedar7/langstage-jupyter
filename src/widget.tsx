@@ -15,7 +15,8 @@ import {
   uniformDecisions
 } from './interrupt';
 import { SSELineBuffer, TodoItem, ToolCall, TurnAccumulator } from './stream';
-import ReactMarkdown from 'react-markdown';
+import type { IRenderMime } from '@jupyterlab/rendermime';
+import { AssistantMarkdown } from './markdown';
 import { Send, RotateCw, Trash2, Square, Circle, CheckCircle2, ArrowRight } from 'lucide-react';
 
 /**
@@ -248,13 +249,15 @@ interface Message {
 interface ChatComponentProps {
   shell: JupyterFrontEnd.IShell | null;
   browserFactory: IFileBrowserFactory | null;
+  /** JupyterLab's MathJax typesetter, for math in replies (gh #227). */
+  latexTypesetter?: IRenderMime.ILatexTypesetter | null;
   onAgentNameChange?: (name: string) => void;
 }
 
 /**
  * Chat component
  */
-const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, onAgentNameChange }) => {
+const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, latexTypesetter, onAgentNameChange }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -892,7 +895,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
                   />
                 )}
                 {message.role === 'assistant' ? (
-                  <ReactMarkdown>{message.content}</ReactMarkdown>
+                  <AssistantMarkdown typesetter={latexTypesetter}>{message.content}</AssistantMarkdown>
                 ) : (
                   // gh #225: keep the line breaks and indentation the user typed
                   <div className="deepagents-user-text">{message.content}</div>
@@ -959,15 +962,18 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
 export class ChatWidget extends ReactWidget {
   private shell: JupyterFrontEnd.IShell | null;
   private browserFactory: IFileBrowserFactory | null;
+  private latexTypesetter: IRenderMime.ILatexTypesetter | null;
 
   constructor(
     shell: JupyterFrontEnd.IShell | null = null,
-    browserFactory: IFileBrowserFactory | null = null
+    browserFactory: IFileBrowserFactory | null = null,
+    latexTypesetter: IRenderMime.ILatexTypesetter | null = null
   ) {
     super();
     this.addClass('deepagents-chat-widget');
     this.shell = shell;
     this.browserFactory = browserFactory;
+    this.latexTypesetter = latexTypesetter;
   }
 
   /**
@@ -983,6 +989,7 @@ export class ChatWidget extends ReactWidget {
     return <ChatComponent
       shell={this.shell}
       browserFactory={this.browserFactory}
+      latexTypesetter={this.latexTypesetter}
       onAgentNameChange={(name) => this.updateAgentName(name)}
     />;
   }

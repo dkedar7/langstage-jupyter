@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.69 - 2026-12-28
+
+### Fixed
+- **Math in a reply is typeset, and its backslashes are kept** (gh #227). The sidebar
+  rendered replies as plain markdown, where `\(` and `\[` are escapes, so a real
+  model's `\( 17 + 25 \)` showed as `( 17 + 25 )`, and `\[ … \]` / `$$ … $$` were never
+  typeset. Formulas are now typeset with JupyterLab's own MathJax, the typesetter
+  notebook markdown cells use, so the sidebar adds no math library. A single `$`
+  ("$5 and $10") stays text, code is untouched, and a delimiter that isn't math, such as
+  the citation `\[1\]`, keeps its backslashes. Without MathJax, each formula shows as
+  the exact source. The formula detection is the web stage's (langstage gh #233).
+  `@jupyterlab/rendermime` and `mdast-util-from-markdown` are now declared
+  dependencies. Both were already installed (by JupyterLab and react-markdown), so
+  nothing new is downloaded.
+- **Tables, task lists and strikethrough render** (gh #229). A table in a reply showed as
+  one run-on line of `| a | b | |---|---|`; it is now a table, and a wide one scrolls
+  inside the message. Bare web addresses are links too. This adds one dependency, `remark-gfm`.
+
+### Changed
+- A web link in a reply opens in a new browser tab instead of replacing JupyterLab.
+
 ## 0.6.68 - 2026-12-28
 
 ### Fixed
