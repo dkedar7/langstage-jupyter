@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.64 - 2026-12-24
+
+### Fixed
+- **Clear chat can't strand a running turn** (gh #232). Clicking Clear chat mid-turn made a
+  new conversation without stopping the turn, so Stop then cancelled the new, idle thread
+  (`not_found`): the agent kept running its remaining steps and its reply landed in the
+  cleared chat. Clear chat is now off while a turn runs, like Reload, and Stop always
+  cancels the thread the running turn was sent on. If the server finds nothing to stop,
+  the sidebar says so.
+
 ## 0.6.63 - 2026-12-18
 
 ### Fixed

@@ -692,3 +692,44 @@ test('an answered card stays off when a later interrupt arrives', async ({ page 
   await expect(cards.nth(1).locator('.deepagents-approve-btn')).toBeEnabled();
   await expect(cards.first().locator('.deepagents-approve-btn')).toBeDisabled();
 });
+
+// ── gh #232: Clear chat during a turn left it unstoppable ──────────────────────────
+//
+// Clear made a new thread id without cancelling, and Stop then cancelled that new
+// id (`not_found`), so the agent kept running and its reply landed in the cleared chat.
+
+test('Clear chat is off while a turn runs, and Stop cancels the running turn', async ({ page }) => {
+  let chatThread = '';
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => (release = resolve));
+  await page.route(CHAT_URL, async route => {
+    chatThread = JSON.parse(route.request().postData() || '{}').thread_id;
+    await held;
+    await route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: `data: ${JSON.stringify({ status: 'complete', outcome: 'complete' })}\n\n`
+    });
+  });
+  const cancelled: string[] = [];
+  await page.route(/\/langstage-jupyter\/cancel(\?|$)/, route => {
+    cancelled.push(JSON.parse(route.request().postData() || '{}').thread_id);
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'success' })
+    });
+  });
+  await sendInHealthyChat(page, 'go');
+
+  const clear = page.locator('button[title="Clear chat"]');
+  await expect(page.locator('button[title="Stop execution"]')).toBeVisible({ timeout: 15_000 });
+  await expect(clear).toBeDisabled();
+  await page.locator('button[title="Stop execution"]').click();
+  await expect.poll(() => cancelled.length).toBe(1);
+  expect(chatThread).not.toBe('');
+  expect(cancelled[0]).toBe(chatThread);
+
+  release();
+  await expect(clear).toBeEnabled({ timeout: 15_000 });
+});
