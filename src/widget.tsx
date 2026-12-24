@@ -270,6 +270,9 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
   const saveBeforeTurnRef = useRef(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The thread the running turn was sent on. Stop cancels this one, never a thread
+  // created after the turn started (gh #232).
+  const runningThreadRef = useRef<string | null>(null);
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
@@ -641,6 +644,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
     const assistantMessageId = (Date.now() + 1).toString();
 
     try {
+      runningThreadRef.current = threadId;
       await saveNotebooksBeforeTurn();
       const response = await postStream('chat', {
         message: savedInput,
@@ -657,6 +661,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
       console.error('Error sending message:', error);
       showTurnError(assistantMessageId, error, 'Failed to send message');
     } finally {
+      runningThreadRef.current = null;
       setIsLoading(false);
       inputRef.current?.focus();
     }
@@ -670,6 +675,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
 
     try {
       let response: Response;
+      runningThreadRef.current = threadId;
       // The user may have run cells while the approval waited.
       await saveNotebooksBeforeTurn();
       try {
@@ -688,6 +694,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
       console.error('Error resuming from interrupt:', error);
       showTurnError(assistantMessageId, error, 'Failed to resume');
     } finally {
+      runningThreadRef.current = null;
       setIsLoading(false);
       inputRef.current?.focus();
     }
@@ -717,18 +724,30 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
   };
 
   const cancelExecution = async () => {
+    const target = runningThreadRef.current ?? threadId;
     try {
-      await requestAPI<any>('cancel', {
+      const result = await requestAPI<any>('cancel', {
         method: 'POST',
-        body: JSON.stringify({ thread_id: threadId })
+        body: JSON.stringify({ thread_id: target })
       });
-      console.log('Cancellation requested for thread:', threadId);
+      console.log('Cancellation requested for thread:', target);
+      if (result?.status === 'not_found' && runningThreadRef.current) {
+        // The server has no turn running on this thread: say so instead of
+        // leaving the user to think the agent was stopped (gh #232).
+        addSystemMessage('Nothing was stopped: no running turn was found for this chat.');
+      }
     } catch (error) {
       console.error('Error cancelling execution:', error);
     }
   };
 
   const clearChat = () => {
+    // Clearing mid-turn left the turn running on the old thread, unstoppable, with
+    // its reply landing in the cleared chat; the button is off while a turn runs
+    // (gh #232).
+    if (isLoading) {
+      return;
+    }
     setMessages([]);
     setPendingInterruptId(null);
     // Generate new thread_id for fresh conversation
@@ -776,6 +795,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
           <button
             className="deepagents-icon-button"
             onClick={clearChat}
+            disabled={isLoading}
             title="Clear chat"
           >
             <Trash2 size={14} />
