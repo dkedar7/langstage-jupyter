@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.65 - 2026-12-24
+
+### Fixed
+- **Republished 0.6.64's fix with a clean frontend build.** The 0.6.64 wheel packaged a
+  leftover sidebar bundle from an unreleased branch, so it did not contain the gh #232
+  fix below. 0.6.65 is the same source as 0.6.64, built from scratch.
+
 ## 0.6.64 - 2026-12-24
 
 ### Fixed
