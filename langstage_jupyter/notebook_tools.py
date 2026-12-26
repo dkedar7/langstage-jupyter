@@ -904,6 +904,17 @@ def delete_cell(
     return f"Deleted cell at index {cell_index} in {notebook_path}"
 
 
+def _drop_client(notebook_path: str, client) -> None:
+    """Forget a cached client whose kernel died, so the next call attaches afresh."""
+    key = _session_key(notebook_path)
+    if kernel_clients.get(key) is client:
+        kernel_clients.pop(key, None)
+    try:
+        client.stop_channels()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @_tool_errors
 def execute_cell(
     notebook_path: Annotated[str, "Notebook filename"],
@@ -948,10 +959,27 @@ def execute_cell(
     # default (True) an `input()` cell parked the kernel on an input_request for the
     # whole EXECUTE_TIMEOUT and then left it wedged. False makes the kernel raise
     # StdinNotImplementedError at once, as `nbconvert --execute` does (gh #128).
+    identity = _kernel_identity(client, 2.0)  # to tell a restarted kernel (gh #236)
     msg_id = client.execute(cell.source, allow_stdin=False)
 
     run = _Run()
-    finished = _collect(client, msg_id, run, time.monotonic() + EXECUTE_TIMEOUT)
+    try:
+        finished = _collect(client, msg_id, run, time.monotonic() + EXECUTE_TIMEOUT,
+                            identity)
+        died = False
+    except KernelDied:
+        finished, died = True, True
+        _drop_client(notebook_path, client)
+
+    start_idx = cell_index if cell_index >= 0 else len(nb.cells) + cell_index
+    died_note = (
+        f"Error: the kernel died while running cell [{start_idx}] in {notebook_path} "
+        "(often out of memory). Jupyter restarts it on its own, but every variable is "
+        "lost: re-run the earlier cells this one needs before running it again."
+    )
+    if died and not run.started:
+        # Nothing of this run reached us: keep the cell's earlier outputs.
+        return died_note
 
     if not finished:
         budget = (
@@ -989,7 +1017,6 @@ def execute_cell(
     # the user added, an autosave, another tool). Re-read it and put the outputs into
     # the cell that ran, wherever it is now, instead of saving the copy read before
     # the run over everything saved since (gh #189).
-    start_idx = cell_index if cell_index >= 0 else len(nb.cells) + cell_index
     count = f" (In[{run.execution_count}])" if run.execution_count is not None else ""
     header = f"Executed cell [{start_idx}]{count} in {notebook_path}"
     try:
@@ -1022,6 +1049,8 @@ def execute_cell(
         notes.append("The cell's source was edited while it ran; the outputs are from "
                      "the version that ran.")
     extra = "".join(f"\n[langstage-jupyter] {n}" for n in notes)
+    if died:
+        return f"{died_note}\nOutput before it died:\n{run.summary()}{extra}"
     return f"Executed cell [{idx}]{count} in {notebook_path}:\n{run.summary()}{extra}"
 
 
@@ -1182,9 +1211,75 @@ def _saved_error(cell) -> Optional[str]:
     return None
 
 
-def _collect(client, msg_id: str, run: _Run, deadline: float) -> bool:
+#: How long the kernel's heartbeat must stay silent, with no output either, before a
+#: running cell is reported as a dead kernel (gh #236). The heartbeat runs on its own
+#: thread in the kernel, so a cell that holds the GIL keeps it beating; several seconds
+#: of silence is a crash (out of memory, a segfault), not a busy cell.
+_DEAD_AFTER = 5.0
+
+#: While a cell is silent, how often to ask the kernel who it is (gh #236).
+_PROBE_EVERY = 2.0
+
+
+class KernelDied(Exception):
+    """The kernel stopped answering its heartbeat while a cell ran (gh #236)."""
+
+
+def _beating(client) -> bool:
+    """The client's heartbeat says the kernel is alive (a client without one: assume so)."""
+    check = getattr(client, "is_alive", None)
+    if check is None:
+        return True
+    try:
+        return bool(check())
+    except Exception:  # noqa: BLE001 - a dead client can fail in many ways
+        return False
+
+
+def _kernel_identity(client, timeout: float) -> Optional[str]:
+    """The session id of the kernel process answering ``client``, or None.
+
+    Asked with ``kernel_info_request`` on the control channel, which a kernel answers
+    even while a cell runs. Every kernel process has its own session id, so a
+    different answer means the kernel was restarted: Jupyter Server restarts a kernel
+    that died on the same ports, where the old client reaches the new kernel and its
+    heartbeat looks healthy (gh #236).
+    """
+    channel = getattr(client, "control_channel", None)
+    session = getattr(client, "session", None)
+    if channel is None or session is None:
+        return None
+    try:
+        request = session.msg("kernel_info_request")
+        channel.send(request)
+        wanted = request["header"]["msg_id"]
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            reply = client.get_control_msg(timeout=remaining)
+            if (reply.get("parent_header") or {}).get("msg_id") == wanted:
+                return (reply.get("header") or {}).get("session") or None
+    except queue.Empty:
+        return None
+    except Exception:  # noqa: BLE001 - a dead client can fail in many ways
+        return None
+
+
+def _collect(client, msg_id: str, run: _Run, deadline: float,
+             identity: Optional[str] = None) -> bool:
     """Read iopub messages for ``msg_id`` into ``run`` until the kernel reports idle
-    (returns True) or ``deadline`` passes (returns False)."""
+    (returns True) or ``deadline`` passes (returns False).
+
+    Raises :class:`KernelDied` when the kernel is gone: a dead kernel never sends
+    ``idle``, so waiting out the deadline only hides the crash. While nothing
+    arrives, the kernel is asked who it is every ``_PROBE_EVERY`` seconds; another
+    session than ``identity`` (taken before the cell was sent) is a restarted kernel.
+    No answer and a heartbeat silent for ``_DEAD_AFTER`` seconds is a dead one.
+    """
+    silent_since: Optional[float] = None
+    next_probe = time.monotonic() + _PROBE_EVERY
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1192,7 +1287,21 @@ def _collect(client, msg_id: str, run: _Run, deadline: float) -> bool:
         try:
             msg = client.get_iopub_msg(timeout=min(1.0, remaining))
         except queue.Empty:
+            now = time.monotonic()
+            if identity and now >= next_probe:
+                next_probe = now + _PROBE_EVERY
+                current = _kernel_identity(client, 1.0)
+                if current and current != identity:
+                    raise KernelDied()
+            if _beating(client):
+                silent_since = None
+            else:
+                now = time.monotonic()
+                silent_since = silent_since or now
+                if now - silent_since >= _DEAD_AFTER:
+                    raise KernelDied()
             continue
+        silent_since = None
         if msg["parent_header"].get("msg_id") != msg_id:
             continue
 
