@@ -16,6 +16,7 @@ import {
   saveOutcomesNote
 } from '../../src/save';
 import {
+  activeCellAfterReload,
   AgentWriteTracker,
   candidatePaths,
   normalizePath,
@@ -440,4 +441,14 @@ test.describe('agent-write paths (gh #211)', () => {
     expect(tracker.takeResult('3')).toBeUndefined();
     expect(tracker.takeResult('1')).toBe('./a.ipynb');
   });
+});
+
+test('the active cell after a reload follows its id, else its index (gh #235)', () => {
+  // The agent inserted a cell above the user's: same cell, one index down.
+  expect(activeCellAfterReload(['new', 'a', 'b', 'c'], 'c', 2)).toBe(3);
+  // The id is gone (a notebook without ids gets fresh ones on reload): same index.
+  expect(activeCellAfterReload(['x', 'y', 'z'], 'c', 2)).toBe(2);
+  // Cells were deleted: clamp to the last one.
+  expect(activeCellAfterReload(['x'], undefined, 5)).toBe(0);
+  expect(activeCellAfterReload([], 'c', 2)).toBe(-1);
 });

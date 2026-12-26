@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.66 - 2026-12-26
+
+### Fixed
+- **`execute_cell` notices a kernel that dies mid-cell** (gh #236). A kernel killed
+  while running the agent's cell (out of memory, usually) left the tool waiting out the
+  whole `EXECUTE_TIMEOUT` (300 s by default), then reporting a timeout or a "busy"
+  kernel. While a cell is silent it now asks the kernel who it is every 2 seconds (on
+  the control channel, which a busy kernel still answers): Jupyter restarts a dead
+  kernel on the same ports, so a new answer means the old one died. A kernel that
+  doesn't answer and whose heartbeat stays silent for 5 seconds counts as dead too. The
+  tool then returns "the kernel died ... every variable is lost: re-run the earlier
+  cells", with any output from before the death, within seconds. A long or GIL-bound
+  cell is not mistaken for a crash.
+- **The active cell stays put when the agent edits the open notebook** (gh #235).
+  Reloading the tab after an agent write made cell 0 active, so the next "this cell"
+  message pointed the agent at the wrong cell. The sidebar now restores the active
+  cell after the reload, by cell id, else by index.
+
 ## 0.6.65 - 2026-12-24
 
 ### Fixed

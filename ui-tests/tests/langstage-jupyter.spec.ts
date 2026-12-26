@@ -198,7 +198,8 @@ async function runAgentWrite(
   page: IJupyterLabPageFixture,
   path: string,
   duringTurn?: () => Promise<void>,
-  toolPath: string = path
+  toolPath: string = path,
+  written?: any[]
 ) {
   const frames = [
     {
@@ -225,7 +226,7 @@ async function runAgentWrite(
     if (duringTurn) {
       await duringTurn();
     }
-    await saveNotebook(page, path, [
+    await saveNotebook(page, path, written ?? [
       {
         cell_type: 'code',
         source: `print('${AGENT_TEXT}')`,
@@ -262,6 +263,40 @@ test('an open notebook reloads after an agent tool writes it', async ({
   await expect(
     page.locator('.jp-NotebookPanel .jp-OutputArea-output', { hasText: AGENT_TEXT })
   ).toBeVisible();
+});
+
+// gh #235: the reload made cell 0 active, so the next message's "Active cell" line
+// pointed the agent at the wrong cell.
+test('the active cell stays put when the agent edits the open notebook', async ({
+  page
+}) => {
+  const path = `agent-active-${Date.now()}.ipynb`;
+  const code = (source: string) => ({
+    cell_type: 'code',
+    source,
+    metadata: {},
+    execution_count: null,
+    outputs: []
+  });
+  await openSavedNotebook(page, path, [code('a = 1'), code('b = 2'), code('c = 3')]);
+  await page.evaluate(() => {
+    (window as any).jupyterapp.shell.currentWidget.content.activeCellIndex = 2;
+  });
+
+  await runAgentWrite(page, path, undefined, path, [
+    code('a = 1'),
+    code('b = 2'),
+    code(`c = 3  # ${AGENT_TEXT}`)
+  ]);
+
+  await expect(agentCell(page)).toHaveCount(1, { timeout: 15_000 });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).jupyterapp.shell.currentWidget.content.activeCellIndex
+      )
+    )
+    .toBe(2);
 });
 
 // gh #211: the notebook tools accept other spellings of the same notebook

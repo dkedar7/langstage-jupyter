@@ -152,6 +152,58 @@ export interface IReloadOutcome {
 }
 
 /**
+ * Where the active cell should be after a reload: the cell with the same id, so a
+ * cell the agent inserted or deleted above it doesn't move the user (gh #235), else
+ * the same index, clamped to the cells there are now. -1 when there are none.
+ */
+export function activeCellAfterReload(
+  ids: ReadonlyArray<string | undefined>,
+  savedId: string | undefined,
+  savedIndex: number
+): number {
+  if (ids.length === 0) {
+    return -1;
+  }
+  if (savedId) {
+    const byId = ids.indexOf(savedId);
+    if (byId >= 0) {
+      return byId;
+    }
+  }
+  return Math.min(Math.max(savedIndex, 0), ids.length - 1);
+}
+
+/** A notebook view's active cell, recorded before its document is reverted. */
+interface IActiveCell {
+  notebook: any;
+  id: string | undefined;
+  index: number;
+}
+
+function recordActiveCell(widget: any): IActiveCell | null {
+  const notebook = widget?.content;
+  if (!notebook || typeof notebook.activeCellIndex !== 'number') {
+    return null;
+  }
+  return {
+    notebook,
+    id: notebook.activeCell?.model?.id,
+    index: notebook.activeCellIndex
+  };
+}
+
+function restoreActiveCell(saved: IActiveCell): void {
+  const notebook = saved.notebook;
+  const ids: Array<string | undefined> = (notebook.widgets ?? []).map(
+    (cell: any) => cell?.model?.id
+  );
+  const index = activeCellAfterReload(ids, saved.id, saved.index);
+  if (index >= 0 && notebook.activeCellIndex !== index) {
+    notebook.activeCellIndex = index;
+  }
+}
+
+/**
  * Revert every open, unmodified document for `path` from disk. A tab with unsaved
  * changes is left alone, because reverting would discard them. The caller tells
  * the user, and JupyterLab's own "file changed on disk" prompt still guards that
@@ -174,7 +226,8 @@ export async function reloadOpenDocument(
   }
   const reverts: Array<{ path: string; done: Promise<void> }> = [];
   const seen = new Set<any>();
-  for (const widget of shell.widgets('main')) {
+  const widgets = Array.from(shell.widgets('main'));
+  for (const widget of widgets) {
     const context = (widget as any).context;
     if (!context || seen.has(context) || typeof context.revert !== 'function') {
       continue;
@@ -188,7 +241,23 @@ export async function reloadOpenDocument(
       outcome.skippedDirty += 1;
       continue;
     }
-    reverts.push({ path: open, done: context.revert() });
+    // A revert rebuilds the cells and JupyterLab makes cell 0 active, so the next
+    // message's "Active cell" line pointed at the wrong cell (gh #235). Record each
+    // view's active cell first and put it back once the revert is done.
+    const active = widgets
+      .filter(w => (w as any).context === context)
+      .map(recordActiveCell)
+      .filter((a): a is IActiveCell => a !== null);
+    const done = context.revert().then(() => {
+      for (const saved of active) {
+        try {
+          restoreActiveCell(saved);
+        } catch (err) {
+          console.warn('langstage-jupyter: could not restore the active cell:', err);
+        }
+      }
+    });
+    reverts.push({ path: open, done });
   }
   const results = await Promise.allSettled(reverts.map(r => r.done));
   results.forEach((r, i) => {
