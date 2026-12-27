@@ -352,6 +352,18 @@ When using the `langstage-jupyter` launcher, `LANGSTAGE_JUPYTER_SERVER_URL` and 
 
 See [.env.example](https://github.com/dkedar7/langstage-jupyter/blob/main/.env.example) for a complete configuration template.
 
+## Typing while the agent works
+
+The agent edits the saved notebook, and an open tab is reloaded after each change. If you typed in that tab during the turn, it has unsaved changes, so the sidebar leaves it alone and says so, and you have to pick your text or the agent's edit.
+
+To keep both, install [`jupyter-collaboration`](https://github.com/jupyterlab/jupyter-collaboration) and restart JupyterLab:
+
+```bash
+pip install jupyter-collaboration
+```
+
+The agent's edits then merge into the open notebook while you type. It also changes how JupyterLab works: documents save continuously, and it adds its own sharing controls. That is why it's optional.
+
 ## Interface Controls
 
 - **⟳ Reload**: Reload your agent without restarting JupyterLab (useful during agent development)
