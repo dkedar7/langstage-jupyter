@@ -219,6 +219,20 @@ async function runAgentWrite(
       name: 'insert_code_cell',
       tool_status: 'success'
     },
+    // Then it runs the cell, a second write to the same notebook.
+    {
+      status: 'streaming',
+      tool_calls: [
+        { id: 'call-2', name: 'execute_cell', args: { cell_index: 0, notebook_path: toolPath } }
+      ]
+    },
+    {
+      status: 'streaming',
+      tool_result: AGENT_TEXT,
+      id: 'call-2',
+      name: 'execute_cell',
+      tool_status: 'success'
+    },
     { status: 'streaming', chunk: 'Done.', node: 'model', message_id: 'm1' },
     { status: 'complete', outcome: 'complete' }
   ];
@@ -344,9 +358,13 @@ test('a tab with unsaved changes is not reloaded, and the user is told', async (
     await page.waitForCondition(() => currentModelDirty(page));
   });
 
-  await expect(
-    page.locator('.deepagents-message-system').filter({ hasText: 'unsaved changes' })
-  ).toBeVisible({ timeout: 15_000 });
+  const note = page
+    .locator('.deepagents-message-system')
+    .filter({ hasText: 'unsaved changes' });
+  await expect(note).toBeVisible({ timeout: 15_000 });
+  // It names the way to keep both sides, once per turn however many tools wrote (gh #238).
+  await expect(note).toContainText('install jupyter-collaboration');
+  await expect(note).toHaveCount(1);
   expect(await tabDirty(page, path)).toBe(true);
 });
 

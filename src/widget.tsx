@@ -348,6 +348,16 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
     setMessages(prev => [...prev, systemMessage]);
   };
 
+  // Say it once per turn: an edit-and-run turn writes the notebook twice (gh #238).
+  const addSystemMessageOnce = (content: string) => {
+    setMessages(prev => {
+      const turnStart = prev.map(m => m.role).lastIndexOf('user');
+      return prev.slice(turnStart + 1).some(m => m.role === 'system' && m.content === content)
+        ? prev
+        : [...prev, { id: Date.now().toString(), role: 'system', content, timestamp: new Date() }];
+    });
+  };
+
   // Reload an open notebook tab once an agent tool that wrote it returns, so the
   // tab's next save can't write a stale copy over the agent's cells and outputs
   // (gh #160). The tracker outlives one stream: an interrupt can split a tool call
@@ -360,11 +370,12 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, on
       // Name the notebook the way the file browser does, not the tool's spelling.
       const names = candidatePaths(path, root);
       const name = names[names.length - 1] ?? path;
-      addSystemMessage(
+      addSystemMessageOnce(
         `The agent changed ${name}, but its open tab has unsaved changes, so it was ` +
           "not reloaded. Saving that tab would overwrite the agent's version. To see " +
           "the agent's version, use File > Reload Notebook from Disk (this discards " +
-          'the unsaved changes).'
+          'the unsaved changes). To keep both sides when you type while the agent ' +
+          'works, install jupyter-collaboration and restart JupyterLab.'
       );
     }
   };

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.67 - 2026-12-27
+
+### Changed
+- **Typing in a notebook while the agent edits it: how to keep both** (gh #238). The "was
+  not reloaded" note now names `jupyter-collaboration`, which merges the agent's edits
+  into the open notebook, and the README explains when to install it.
+- That note appears once per turn, not once for every tool that wrote the notebook.
+
 ## 0.6.66 - 2026-12-26
 
 ### Fixed
