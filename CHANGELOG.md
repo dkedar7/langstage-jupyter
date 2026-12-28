@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.70 - 2026-12-28
+
+### Fixed
+- **Two approvals pending at once can be answered.** When parallel branches each paused for
+  an approval, the sidebar showed only the last one, and every answer was refused because
+  it didn't say which approval it was for. Each approval now has its own card. The answers
+  go together after the last one, and can be changed until then. `POST /resume` takes
+  `{interrupt_id: [decisions]}` for this, and a partial answer is a 400 with nothing sent.
+
+### Added
+- **Progress updates.** What a tool or node reports with LangGraph's `get_stream_writer()`
+  or `dispatch_custom_event` ("checked 12/30 packages") shows under the typing dots while
+  it works.
+
+### Changed
+- Needs langstage-core 1.0.82 or newer.
+
 ## 0.6.69 - 2026-12-28
 
 ### Fixed

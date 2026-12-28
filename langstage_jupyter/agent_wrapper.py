@@ -382,7 +382,7 @@ class AgentWrapper:
     def execute(
         self,
         message: Optional[str] = None,
-        decisions: Optional[list] = None,
+        decisions: Any = None,
         config: Optional[Dict[str, Any]] = None,
         thread_id: Optional[str] = None,
         context: Optional[Dict[str, Any]] = None,
@@ -396,7 +396,8 @@ class AgentWrapper:
 
         Args:
             message: Optional user message to send to the agent
-            decisions: Optional list of decisions to resume from interrupt
+            decisions: Optional list of decisions to resume from interrupt, or such a
+                list for each ``interrupt_id`` when several approvals are pending
             config: Optional configuration for the agent
             thread_id: Optional thread ID for conversation history
             context: Optional context with current_directory and focused_widget
@@ -432,7 +433,10 @@ class AgentWrapper:
             agui_msg = self._append_context_to_message(message, context)
             resume = None
         elif decisions is not None:
-            agui_msg, resume = "", {"decisions": decisions}
+            from langstage_core.adapters.session import decisions_resume
+
+            # A list, or lists keyed by interrupt id when several approvals are pending.
+            agui_msg, resume = "", decisions_resume(decisions)
         else:
             yield {"error": "Must provide either 'message' or 'decisions'", "status": "error"}
             return
@@ -464,6 +468,9 @@ class AgentWrapper:
         answer 400 before anything is sent. ``[]`` when there's nothing to check
         against (no agent yet, no pending approval, state unreadable): the resume
         then runs and core's own check still applies.
+
+        When parallel branches each wait on an approval, ``decisions`` must hold a list
+        for every pending ``interrupt_id``: they resume together.
         """
         if self._agui_agent is None:
             return []
@@ -473,21 +480,35 @@ class AgentWrapper:
             state = await self._agui_agent.graph.aget_state(
                 {"configurable": {"thread_id": thread_id}}
             )
-            pending = [i.value for t in state.tasks for i in t.interrupts]
+            pending = {i.id: i.value for t in state.tasks for i in t.interrupts}
         except Exception:
             return []
         if not pending:
             return []
-        return decision_problems({"decisions": decisions}, pending[0])
+        if not isinstance(decisions, dict):
+            if len(pending) > 1:
+                return [
+                    f"{len(pending)} approvals are pending: answer each one by its "
+                    "interrupt_id, as {interrupt_id: [decisions]}"
+                ]
+            decisions = dict.fromkeys(pending, decisions)
+        problems = [f"no approval {iid!r} is pending" for iid in decisions if iid not in pending]
+        for iid, value in pending.items():
+            if not isinstance(decisions.get(iid), list):
+                problems.append(f"approval {iid!r} still needs an answer")
+            else:
+                problems += decision_problems({"decisions": decisions[iid]}, value)
+        return problems
 
-    def resume_from_interrupt(self, decisions: list, config: Optional[Dict[str, Any]] = None, thread_id: Optional[str] = None, should_cancel: Optional[Callable[[], bool]] = None) -> Iterator[Dict[str, Any]]:
+    def resume_from_interrupt(self, decisions: Any, config: Optional[Dict[str, Any]] = None, thread_id: Optional[str] = None, should_cancel: Optional[Callable[[], bool]] = None) -> Iterator[Dict[str, Any]]:
         """
         Resume execution after a human-in-the-loop interrupt.
 
         This is a convenience wrapper around execute() for backward compatibility.
 
         Args:
-            decisions: List of decision objects with 'type' and optional fields
+            decisions: List of decision objects with 'type' and optional fields, or such
+                a list for each ``interrupt_id``
             config: Optional configuration for the agent
             thread_id: Thread ID to resume
 

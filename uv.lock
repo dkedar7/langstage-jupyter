@@ -1650,14 +1650,14 @@ wheels = [
 
 [[package]]
 name = "langstage-core"
-version = "1.0.62"
+version = "1.0.82"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "langchain-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/01/5b/fa428620771b99ef81504f57c05e9abe429ee561d5e24ac4069e252da162/langstage_core-1.0.62.tar.gz", hash = "sha256:07dbb593e15cf1a4596d2117f89d8324e7c5a27e49d08f7ea2b9b9ca67334b07", size = 427038, upload-time = "2026-11-12T12:51:03.854Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/35/f9/4ec3e8cfea232919df94b7784ef40ec6450a8970b0037c8d2e68fb55d97c/langstage_core-1.0.82.tar.gz", hash = "sha256:75dc16324287d83ba3bd06ae7b3d4c5002f72a6e5e51db4590e1ca60eb91626b", size = 499894, upload-time = "2026-12-28T21:17:53.3Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/3e/a83d96247ce9debc53e2cb867016fb9edf01c3c0200f6908989f49b424a3/langstage_core-1.0.62-py3-none-any.whl", hash = "sha256:663cae2125ac2f3679f839e1b87c0c145dec1c6512a4900d46a5a82f0722d3fd", size = 139748, upload-time = "2026-11-12T12:51:02.541Z" },
+    { url = "https://files.pythonhosted.org/packages/81/b0/2369cc3422222559758990e1a2497ebd25b122671326ccc6aabce935443d/langstage_core-1.0.82-py3-none-any.whl", hash = "sha256:1aac43c7b27e7bab1e6143ef864678c13fed41bf025bb2c04f32f8abbbfe044b", size = 165804, upload-time = "2026-12-28T21:17:54.339Z" },
 ]
 
 [package.optional-dependencies]
@@ -1707,7 +1707,7 @@ requires-dist = [
     { name = "jupyterlab", specifier = ">=4.0.0,<5" },
     { name = "langchain", specifier = ">=1.0" },
     { name = "langgraph", specifier = ">=0.0.1" },
-    { name = "langstage-core", extras = ["agui"], specifier = ">=1.0.62" },
+    { name = "langstage-core", extras = ["agui"], specifier = ">=1.0.82" },
     { name = "langstage-core", extras = ["agui"], marker = "extra == 'agui'", specifier = ">=1.0.7" },
     { name = "nbformat", specifier = ">=5.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },

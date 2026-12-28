@@ -8,9 +8,13 @@ It's a real compiled LangGraph graph (so it streams through the exact same
 ``langstage_core`` path the production agent uses, including
 token-by-token ``messages``-mode streaming) but the "model" is a local echo that
 replays the user's last message — no API key, fully deterministic.
+
+Two messages do something else: "two approvals" runs two parallel branches that each
+wait for their own approval, and "report progress" reports progress for a few seconds.
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Iterator, List, Optional
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -18,7 +22,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.config import get_stream_writer
 from langgraph.graph import START, END, MessagesState, StateGraph
+from langgraph.types import interrupt
 
 
 def _last_human(messages: List[BaseMessage]) -> str:
@@ -70,10 +76,44 @@ def _respond(state: MessagesState) -> dict:
     return {"messages": [_model.invoke(state["messages"])]}
 
 
+def _branch(name: str):
+    def node(state: MessagesState) -> dict:
+        answer = interrupt(
+            {
+                "action_requests": [{"name": name, "args": {}}],
+                "review_configs": [
+                    {"action_name": name, "allowed_decisions": ["approve", "reject"]}
+                ],
+            }
+        )["decisions"][0]
+        return {"messages": [AIMessage(f"{name}: {answer['type']}")]}
+
+    return node
+
+
+def _progress(state: MessagesState) -> dict:
+    write = get_stream_writer()
+    for i in range(1, 9):
+        write({"progress": f"checked {i}/8 packages"})
+        time.sleep(0.5)
+    return {"messages": [AIMessage("All packages checked.")]}
+
+
+def _route(state: MessagesState):
+    text = _last_human(state["messages"]).lower()
+    if "two approvals" in text:
+        return ["send_email", "post_note"]
+    return "progress" if "report progress" in text else "respond"
+
+
 _builder = StateGraph(MessagesState)
 _builder.add_node("respond", _respond)
-_builder.add_edge(START, "respond")
-_builder.add_edge("respond", END)
+_builder.add_node("send_email", _branch("send_email"))
+_builder.add_node("post_note", _branch("post_note"))
+_builder.add_node("progress", _progress)
+_builder.add_conditional_edges(START, _route, ["respond", "send_email", "post_note", "progress"])
+for _name in ("respond", "send_email", "post_note", "progress"):
+    _builder.add_edge(_name, END)
 
 graph = _builder.compile(checkpointer=MemorySaver())
 graph.name = "Stub Agent"

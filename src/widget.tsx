@@ -8,6 +8,8 @@ import { AgentWriteTracker, candidatePaths, reloadOpenDocument } from './reload'
 import { saveOpenNotebooks, saveOutcomesNote } from './save';
 import { ActiveCellInfo, describeActiveCell } from './activeCell';
 import {
+  addInterrupt,
+  answerLabel,
   displayArgs,
   editDecisions,
   respondDecisions,
@@ -45,6 +47,8 @@ interface ReviewConfig {
  * Interrupt data interface
  */
 interface InterruptData {
+  /** Which approval this is; answers are keyed by it when several are pending. */
+  interrupt_id?: string;
   action_requests: ActionRequest[];
   review_configs?: ReviewConfig[];
   /**
@@ -81,6 +85,9 @@ interface Decision {
   /** A `respond` decision's answer to the agent's question (gh #173). */
   message?: string;
 }
+
+/** A decision list, or one per `interrupt_id` when several approvals are pending. */
+type Answer = Decision[] | Record<string, Decision[]>;
 
 /**
  * Interrupt card props
@@ -228,6 +235,67 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
 };
 
 /**
+ * A card for each approval a turn paused on. When parallel branches each wait for one,
+ * the graph resumes with all the answers together: each card's answer is held, and can
+ * be changed, until the last one is chosen.
+ */
+const InterruptCards: React.FC<{
+  interrupts: InterruptData[];
+  active: boolean;
+  onDecide: (answer: Answer) => void;
+}> = ({ interrupts, active, onDecide }) => {
+  const [answers, setAnswers] = useState<Record<string, Decision[]>>({});
+  if (interrupts.length === 1) {
+    return <InterruptCard interrupt={interrupts[0]} active={active} onDecide={onDecide} />;
+  }
+  const idOf = (interrupt: InterruptData) => interrupt.interrupt_id ?? '';
+  const choose = (id: string, decisions: Decision[]) => {
+    const next = { ...answers, [id]: decisions };
+    setAnswers(next);
+    if (interrupts.every(i => next[idOf(i)])) {
+      onDecide(next);
+    }
+  };
+  const reopen = (id: string) =>
+    setAnswers(prev => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  return (
+    <>
+      <div className="deepagents-interrupt-count">
+        {interrupts.length} approvals are waiting. The agent continues once you have answered
+        all of them.
+      </div>
+      {interrupts.map((interrupt, i) => {
+        const id = idOf(interrupt);
+        const answer = answers[id];
+        return (
+          <section key={id} aria-label={`Approval ${i + 1} of ${interrupts.length}`}>
+            <InterruptCard
+              interrupt={interrupt}
+              active={active && !answer}
+              onDecide={decisions => choose(id, decisions)}
+            />
+            {answer && (
+              <div className="deepagents-interrupt-answer">
+                <span>{answerLabel(answer)}</span>
+                {active && (
+                  <button className="deepagents-decision-btn" onClick={() => reopen(id)}>
+                    Change
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+};
+
+/**
  * Message interface for chat messages
  */
 interface Message {
@@ -240,7 +308,8 @@ interface Message {
   reasoning?: string;
   toolCalls?: ToolCall[];
   todoList?: TodoItem[];
-  interrupt?: InterruptData;
+  /** Every approval this turn paused on: several when parallel branches each wait. */
+  interrupts?: InterruptData[];
 }
 
 /**
@@ -261,6 +330,8 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  // What the running agent last said it is doing (langstage-core#282).
+  const [progress, setProgress] = useState('');
   const [agentStatus, setAgentStatus] = useState<'unknown' | 'healthy' | 'needs_setup' | 'error'>('unknown');
   const [agentStatusMessage, setAgentStatusMessage] = useState<string>('');
   const [agentName, setAgentName] = useState<string>('LangStage');
@@ -449,6 +520,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
     const decoder = new TextDecoder();
     const lines = new SSELineBuffer();
     const turn = new TurnAccumulator();
+    let interrupts: InterruptData[] = [];
 
     const turnFields = (): Partial<Message> => {
       const t = turn.snapshot();
@@ -465,13 +537,17 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
       console.log(`${label} SSE data:`, data);
       syncAgentWrites(data);
 
-      if (data.status === 'streaming') {
+      if (data.status === 'streaming' && 'progress' in data) {
+        setProgress(data.text || '');
+      } else if (data.status === 'streaming') {
+        setProgress('');
         turn.add(data);
         upsertAssistantMessage(assistantMessageId, turnFields());
       } else if (data.status === 'interrupt') {
         // Show the decision UI.
         setPendingInterruptId(assistantMessageId);
-        upsertAssistantMessage(assistantMessageId, { interrupt: data.interrupt });
+        interrupts = addInterrupt(interrupts, data.interrupt);
+        upsertAssistantMessage(assistantMessageId, { interrupts });
       } else if (data.status === 'complete') {
         // The message keeps its intermediates, reasoning and tool calls.
         console.log(`${label} stream complete`);
@@ -676,12 +752,13 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
       showTurnError(assistantMessageId, error, 'Failed to send message');
     } finally {
       runningThreadRef.current = null;
+      setProgress('');
       setIsLoading(false);
       inputRef.current?.focus();
     }
   };
 
-  const handleResumeFromInterrupt = async (decisions: Decision[]) => {
+  const handleResumeFromInterrupt = async (decisions: Answer) => {
     const answeredId = pendingInterruptId;
     setPendingInterruptId(null);
     setIsLoading(true);
@@ -709,6 +786,7 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
       showTurnError(assistantMessageId, error, 'Failed to resume');
     } finally {
       runningThreadRef.current = null;
+      setProgress('');
       setIsLoading(false);
       inputRef.current?.focus();
     }
@@ -887,9 +965,9 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
                     ))}
                   </div>
                 )}
-                {message.interrupt && (
-                  <InterruptCard
-                    interrupt={message.interrupt}
+                {message.interrupts && (
+                  <InterruptCards
+                    interrupts={message.interrupts}
                     active={pendingInterruptId === message.id && !isLoading}
                     onDecide={handleResumeFromInterrupt}
                   />
@@ -914,6 +992,11 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
               <span></span>
               <span></span>
             </div>
+            {progress && (
+              <div className="deepagents-progress" role="status">
+                {progress}
+              </div>
+            )}
           </div>
         )}
         <div ref={messagesEndRef} />

@@ -279,6 +279,9 @@ class ResumeHandler(APIHandler):
             "decisions": [{"type": "approve"}, ...],
             "thread_id": "uuid"
         }
+
+        When several approvals are pending (parallel branches), "decisions" holds a
+        list for each: {"<interrupt_id>": [{"type": "approve"}], ...}.
         """
         try:
             data = self.get_json_body()
