@@ -750,6 +750,28 @@
   opacity: 0.6;
 }
 
+/* What the agent says it is doing, under the typing indicator */
+.deepagents-progress {
+  font-size: 0.85em;
+  font-style: italic;
+  color: var(--da-foreground-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* Several approvals waiting together */
+.deepagents-interrupt-count {
+  margin: 0.5em 0;
+  font-size: 0.9em;
+}
+
+.deepagents-interrupt-answer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0.3em 0 0.8em;
+  font-size: 0.9em;
+}
+
 /* Typing indicator - Refined animation */
 .deepagents-typing-indicator {
   display: flex;

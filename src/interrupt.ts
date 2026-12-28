@@ -142,3 +142,32 @@ export function editDecisions(
     i === index ? { type: 'edit' as const, edited_action: { name, args }, args } : { type: 'approve' as const }
   );
 }
+
+/** One pending approval, as an `interrupt` frame carries it. */
+interface IIdentified {
+  interrupt_id?: string;
+}
+
+/**
+ * The turn's pending approvals plus one more. Parallel branches each send their own
+ * `interrupt` frame; one asked again (the same id), or one with no id to tell it apart
+ * (an older core), replaces what it repeats.
+ */
+export function addInterrupt<T extends IIdentified>(pending: T[], next: T): T[] {
+  if (!next.interrupt_id || pending.some(p => !p.interrupt_id)) {
+    return [next];
+  }
+  return [...pending.filter(p => p.interrupt_id !== next.interrupt_id), next];
+}
+
+/** What a chosen answer is called while the other approvals wait for theirs. */
+export function answerLabel(decisions: ReadonlyArray<{ type: string; message?: string }>): string {
+  const types = new Set(decisions.map(d => d.type));
+  if (types.has('edit')) {
+    return 'Approve with edits';
+  }
+  if (types.has('respond')) {
+    return `Respond: ${decisions[0].message ?? ''}`;
+  }
+  return types.has('reject') ? 'Reject' : 'Approve';
+}

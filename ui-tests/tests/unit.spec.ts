@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { apiUrl, requestFailedMessage } from '../../src/handler';
 import {
+  addInterrupt,
+  answerLabel,
   displayArgs,
   editDecisions,
   respondDecisions,
@@ -451,4 +453,23 @@ test('the active cell after a reload follows its id, else its index (gh #235)', 
   // Cells were deleted: clamp to the last one.
   expect(activeCellAfterReload(['x'], undefined, 5)).toBe(0);
   expect(activeCellAfterReload([], 'c', 2)).toBe(-1);
+});
+
+test.describe('several approvals of one turn', () => {
+  test('each new id is added; a repeated id, or none, replaces', () => {
+    const a = { interrupt_id: 'a', n: 1 };
+    const b = { interrupt_id: 'b', n: 2 };
+    expect(addInterrupt(addInterrupt([], a), b)).toEqual([a, b]);
+    expect(addInterrupt([a, b], { interrupt_id: 'a', n: 3 })).toEqual([b, { interrupt_id: 'a', n: 3 }]);
+    const old = { n: 4 } as { interrupt_id?: string; n: number };
+    expect(addInterrupt([a as typeof old], old)).toEqual([old]);
+    expect(addInterrupt([old], a)).toEqual([a]);
+  });
+
+  test('a held answer is named', () => {
+    expect(answerLabel([{ type: 'approve' }])).toBe('Approve');
+    expect(answerLabel([{ type: 'approve' }, { type: 'edit' }])).toBe('Approve with edits');
+    expect(answerLabel([{ type: 'reject' }])).toBe('Reject');
+    expect(answerLabel([{ type: 'respond', message: 'main' }])).toBe('Respond: main');
+  });
 });

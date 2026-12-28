@@ -849,3 +849,41 @@ test('Clear chat is off while a turn runs, and Stop cancels the running turn', a
   release();
   await expect(clear).toBeEnabled({ timeout: 15_000 });
 });
+
+// ── approvals of parallel branches, and progress updates (the real stub agent) ─────
+
+test('two approvals of parallel branches each get their own answer', async ({ page }) => {
+  await sendInHealthyChat(page, 'two approvals');
+
+  const email = page.locator('section', { has: page.locator('strong', { hasText: 'send_email' }) });
+  const note = page.locator('section', { has: page.locator('strong', { hasText: 'post_note' }) });
+  await expect(email).toBeVisible({ timeout: 30_000 });
+  await expect(note).toBeVisible();
+  await expect(page.locator('.deepagents-interrupt-count')).toContainText('2 approvals are waiting');
+
+  // The first answer is held, and can be changed.
+  await email.locator('.deepagents-reject-btn').click();
+  await expect(email.locator('.deepagents-interrupt-answer')).toContainText('Reject');
+  await expect(email.locator('.deepagents-approve-btn')).toBeDisabled();
+  await email.getByRole('button', { name: 'Change' }).click();
+  await email.locator('.deepagents-approve-btn').click();
+  await note.locator('.deepagents-reject-btn').click();
+
+  // Both branches ran, each with its own answer.
+  const chat = page.locator('.deepagents-chat-messages');
+  await expect(chat).toContainText('send_email: approve', { timeout: 30_000 });
+  await expect(chat).toContainText('post_note: reject');
+  await expect(page.locator('.deepagents-message-error')).toHaveCount(0);
+});
+
+test("the agent's progress updates show while it works, and go when it replies", async ({
+  page
+}) => {
+  await sendInHealthyChat(page, 'report progress');
+  const progress = page.locator('.deepagents-progress');
+  await expect(progress).toHaveText(/checked [2-7]\/8 packages/, { timeout: 30_000 });
+  await expect(page.locator('.deepagents-chat-messages')).toContainText('All packages checked.', {
+    timeout: 30_000
+  });
+  await expect(progress).toHaveCount(0);
+});
