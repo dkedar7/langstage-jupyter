@@ -28,20 +28,29 @@ serving root before any of this runs (gh #117).
 from __future__ import annotations
 
 import functools
+import inspect
 import os
 import posixpath
 import queue
 import re
 import secrets
+import threading
 import time
 import urllib.parse
-from typing import Annotated, Optional
+from collections import OrderedDict
+from contextlib import contextmanager
+from typing import Annotated, Any, Optional
 
 import nbformat
 import requests
 from jupyter_client import BlockingKernelClient, find_connection_file
 
 from langstage_jupyter import config
+
+try:
+    from langgraph.prebuilt import ToolRuntime
+except ImportError:  # an older langgraph: calls still take turns, in arrival order
+    ToolRuntime = Any  # type: ignore[misc,assignment]
 
 JUPYTER_SERVER_URL = config.JUPYTER_SERVER_URL
 JUPYTER_TOKEN = config.JUPYTER_TOKEN
@@ -76,18 +85,157 @@ class ServerRefused(NotebookToolError):
     """The server answered, but not with success: auth failure, 5xx, ... (gh #125)."""
 
 
-def _tool_errors(fn):
-    """Turn a :class:`NotebookToolError` raised anywhere in a tool into its
-    ``Error: ...`` string, keeping the "strings, never raw exceptions" contract
-    without a try/except around every primitive call."""
+# ── one call at a time per notebook (gh #240) ────────────────────────
+
+# A model often puts several notebook calls in one message, and the agent's tool node
+# runs them in parallel threads. Every writing tool loads the notebook, changes it and
+# saves the whole file, so unguarded calls lost each other's cells, and overlapping saves
+# left invalid JSON on disk. Two locks per notebook: ``edit`` covers one load, change and
+# save; ``run`` covers connecting the kernel and running a cell, which can take minutes
+# and must not block edits from elsewhere.
+
+
+class _Locks:
+    def __init__(self) -> None:
+        self.edit = threading.RLock()
+        self.run = threading.RLock()
+
+
+_LOCKS: dict[str, _Locks] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _locks(notebook_path: str) -> _Locks:
+    """The locks of a notebook, whichever way its (confined) path is spelled."""
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(_session_key(notebook_path), _Locks())
+
+
+class _Batch:
+    """The notebook calls of one message: which have started, and which are done."""
+
+    def __init__(self) -> None:
+        self.changed = threading.Condition()
+        self.started: set[int] = set()
+        self.done: set[int] = set()
+
+
+#: Requesting message -> its batch. Guarded by _LOCKS_GUARD.
+_BATCHES: "OrderedDict[tuple, _Batch]" = OrderedDict()
+_BATCH_LIMIT = 256
+
+#: How long a call waits for an earlier one of its message to *start*. The tool node
+#: starts them in order within milliseconds; one that hasn't by then isn't going to run
+#: now (its arguments were invalid, or it waits for an approval).
+_START_GRACE = 1.0
+
+
+def _batch_position(runtime: Any) -> Optional[tuple]:
+    """``(batch key, this call's index, the indexes it must follow)``, or None for a call
+    that came alone or from outside a tool node."""
+    call_id = getattr(runtime, "tool_call_id", None)
+    state = getattr(runtime, "state", None)
+    messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+    if not call_id or not messages:
+        return None
+    answered = set()
+    for place in range(len(messages) - 1, -1, -1):
+        message = messages[place]
+        calls = getattr(message, "tool_calls", None) or []
+        ids = tuple(str(call.get("id") or "") for call in calls)
+        if call_id not in ids:
+            answered.add(getattr(message, "tool_call_id", None))  # e.g. a rejected call
+            continue
+        index = ids.index(call_id)
+
+        def notebook(call) -> Optional[str]:
+            path = (call.get("args") or {}).get("notebook_path")
+            named = call.get("name") in _TOOL_NAMES and isinstance(path, str)
+            return _session_key(path) if named else None
+
+        mine = notebook(calls[index])
+        earlier = [
+            i for i in range(index)
+            if mine is not None and notebook(calls[i]) == mine and ids[i] not in answered
+        ]
+        # Call ids are only unique within one message, so the message names the batch.
+        config_ = getattr(runtime, "config", None) or {}
+        thread = (config_.get("configurable") or {}).get("thread_id")
+        return (thread, getattr(message, "id", None) or place, ids), index, earlier
+    return None
+
+
+@contextmanager
+def _in_requested_order(runtime: Any):
+    """Hold a call back until the earlier calls of its message on the same notebook are
+    done, so ``insert, insert, execute`` means what the model wrote."""
+    position = _batch_position(runtime)
+    if position is None:
+        yield
+        return
+    key, index, earlier = position
+    with _LOCKS_GUARD:
+        batch = _BATCHES.setdefault(key, _Batch())
+        _BATCHES.move_to_end(key)
+        while len(_BATCHES) > _BATCH_LIMIT:
+            _BATCHES.popitem(last=False)
+    give_up = time.monotonic() + _START_GRACE
+    with batch.changed:
+        batch.started.add(index)
+        batch.done.discard(index)
+        batch.changed.notify_all()
+        while any(
+            i not in batch.done and (i in batch.started or time.monotonic() < give_up)
+            for i in earlier
+        ):
+            batch.changed.wait(0.1)
+    try:
+        yield
+    finally:
+        with batch.changed:
+            batch.done.add(index)
+            batch.changed.notify_all()
+
+
+#: Names of the tools below, filled in by the decorator.
+_TOOL_NAMES: set[str] = set()
+
+
+def _notebook_tool(fn=None, *, locked: bool = True):
+    """What every notebook tool shares.
+
+    * A :class:`NotebookToolError` raised anywhere in it becomes its ``Error: ...``
+      string, keeping the "strings, never raw exceptions" contract without a try/except
+      around every primitive call.
+    * Calls on one notebook take turns (gh #240): in the order the model listed them,
+      which the tool node's ``runtime`` tells (the model never sees that argument), and
+      under the notebook's ``edit`` lock. ``locked=False`` is for a tool that takes the
+      locks itself.
+    """
+    if fn is None:
+        return functools.partial(_notebook_tool, locked=locked)
+    signature = inspect.signature(fn)
+    _TOOL_NAMES.add(fn.__name__)
 
     @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        try:
-            return fn(*args, **kwargs)
-        except NotebookToolError as e:
-            return f"Error: {e}"
+    def wrapper(*args, runtime=None, **kwargs):
+        path = signature.bind(*args, **kwargs).arguments["notebook_path"]
+        with _in_requested_order(runtime):
+            try:
+                if not locked:
+                    return fn(*args, **kwargs)
+                with _locks(_confine(path)).edit:
+                    return fn(*args, **kwargs)
+            except NotebookToolError as e:
+                return f"Error: {e}"
 
+    runtime_param = inspect.Parameter(
+        "runtime", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=ToolRuntime
+    )
+    wrapper.__signature__ = signature.replace(
+        parameters=[*signature.parameters.values(), runtime_param]
+    )
+    wrapper.__annotations__ = {**fn.__annotations__, "runtime": ToolRuntime}
     return wrapper
 
 
@@ -531,20 +679,54 @@ def _check_index(nb: nbformat.NotebookNode, cell_index: int) -> Optional[str]:
 # ── kernel ───────────────────────────────────────────────────────────
 
 
+def _notebook_kernel_name(notebook_path: str) -> str:
+    """The kernel the notebook names in its metadata, else ``python3`` (gh #241)."""
+    try:
+        spec = _load_notebook(notebook_path).metadata.get("kernelspec") or {}
+    except NotebookNotFound:
+        return "python3"
+    name = spec.get("name") if isinstance(spec, dict) else None
+    return name if isinstance(name, str) and name.strip() else "python3"
+
+
+def _installed_kernels() -> Optional[list[str]]:
+    """The kernels the server offers, or None if it can't be asked."""
+    try:
+        resp = requests.get(
+            f"{JUPYTER_SERVER_URL}/api/kernelspecs", headers=_headers(), timeout=_HTTP_TIMEOUT
+        )
+        return sorted(resp.json()["kernelspecs"]) if resp.status_code == 200 else None
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
 def start_notebook_kernel(notebook_path: str) -> str:
-    """Start (or reuse) the kernel session for a notebook; returns its kernel id."""
+    """Start (or reuse) the kernel session for a notebook; returns its kernel id.
+
+    A new session gets the kernel the notebook names, as opening it in JupyterLab would.
+    It used to be ``python3`` always, so a notebook saved with a project's kernel ran in
+    JupyterLab's own environment, and nothing said so (gh #241)."""
     try:
         return get_notebook_kernel_id(notebook_path)
     except ValueError:
         pass
 
+    kernel_name = _notebook_kernel_name(notebook_path)
     response = requests.post(
         f"{JUPYTER_SERVER_URL}/api/sessions",
         headers=_headers(),
-        json={"path": _norm(notebook_path), "type": "notebook", "kernel": {"name": "python3"}},
+        json={"path": _norm(notebook_path), "type": "notebook", "kernel": {"name": kernel_name}},
         timeout=_HTTP_TIMEOUT,
     )
     if response.status_code not in (200, 201):
+        installed = _installed_kernels()
+        if installed is not None and kernel_name not in installed:
+            raise ValueError(
+                f"the notebook uses the kernel {kernel_name!r}, which is not installed on "
+                f"this Jupyter server (installed: {', '.join(installed) or 'none'}). Nothing "
+                "was run. Ask the user to install that kernel, or to open the notebook in "
+                "JupyterLab and pick another one"
+            )
         raise ValueError(f"Failed to start kernel for {notebook_path}: {response.text}")
     return response.json()["kernel"]["id"]
 
@@ -641,7 +823,7 @@ def _connect_kernel(notebook_path: str) -> BlockingKernelClient:
 # ── tools ────────────────────────────────────────────────────────────
 
 
-@_tool_errors
+@_notebook_tool
 def get_notebook_state(notebook_path: Annotated[str, "Notebook filename"]) -> str:
     """Summarize a notebook: cell count, which cells ran, and where to insert next.
 
@@ -688,7 +870,7 @@ def get_notebook_state(notebook_path: Annotated[str, "Notebook filename"]) -> st
     return "\n".join(lines)
 
 
-@_tool_errors
+@_notebook_tool
 def read_cell(
     notebook_path: Annotated[str, "Notebook filename"],
     cell_index: Annotated[int, "Index of the cell to read"],
@@ -706,7 +888,7 @@ def read_cell(
     return f"Cell [{cell_index}] ({cell.cell_type}) in {notebook_path}:\n{cell.source}"
 
 
-@_tool_errors
+@_notebook_tool
 def read_cell_outputs(
     notebook_path: Annotated[str, "Notebook filename"],
     cell_index: Annotated[int, "Index of the code cell whose saved outputs to read"],
@@ -749,7 +931,7 @@ def read_cell_outputs(
     )
 
 
-@_tool_errors
+@_notebook_tool
 def create_notebook(
     notebook_path: Annotated[str, "Notebook filename"],
     overwrite: Annotated[bool, "Replace an existing notebook, DESTROYING its cells"] = False,
@@ -779,7 +961,7 @@ def create_notebook(
     return f"Created new notebook at {notebook_path}"
 
 
-@_tool_errors
+@_notebook_tool
 def insert_code_cell(
     code: Annotated[str, "Python code for the cell"],
     notebook_path: Annotated[str, "Notebook filename"],
@@ -808,7 +990,7 @@ def insert_code_cell(
     return f"Inserted code cell at index {cell_index} in {notebook_path}"
 
 
-@_tool_errors
+@_notebook_tool
 def insert_markdown_cell(
     text: Annotated[str, "Markdown text for the cell"],
     notebook_path: Annotated[str, "Notebook filename"],
@@ -842,7 +1024,7 @@ def insert_markdown_cell(
     return f"Inserted markdown cell at index {cell_index} in {notebook_path}"
 
 
-@_tool_errors
+@_notebook_tool
 def modify_cell(
     notebook_path: Annotated[str, "Notebook filename"],
     cell_index: Annotated[int, "Index of cell to modify"],
@@ -884,7 +1066,7 @@ def modify_cell(
     return f"Modified cell at index {cell_index} in {notebook_path}"
 
 
-@_tool_errors
+@_notebook_tool
 def delete_cell(
     notebook_path: Annotated[str, "Notebook filename"],
     cell_index: Annotated[int, "Index of cell to delete"],
@@ -915,7 +1097,7 @@ def _drop_client(notebook_path: str, client) -> None:
         pass
 
 
-@_tool_errors
+@_notebook_tool(locked=False)
 def execute_cell(
     notebook_path: Annotated[str, "Notebook filename"],
     cell_index: Annotated[int, "Index of cell to execute (-1 = last)"] = -1,
@@ -926,8 +1108,17 @@ def execute_cell(
     the cells the user runs in the UI), starting one if needed.
     """
     notebook_path = _confine(notebook_path)
+    # Runs take turns: they share the notebook's one kernel client, and two first runs
+    # would each start a kernel (gh #240).
+    with _locks(notebook_path).run:
+        return _execute_cell(notebook_path, cell_index)
+
+
+def _execute_cell(notebook_path: str, cell_index: int) -> str:
+    """:func:`execute_cell` on a confined path, holding the notebook's ``run`` lock."""
     try:
-        nb = _load_notebook(notebook_path)
+        with _locks(notebook_path).edit:
+            nb = _load_notebook(notebook_path)
     except NotebookNotFound:
         return (
             f"Error: Notebook not found at {notebook_path}. "
@@ -1019,25 +1210,26 @@ def execute_cell(
     # the run over everything saved since (gh #189).
     count = f" (In[{run.execution_count}])" if run.execution_count is not None else ""
     header = f"Executed cell [{start_idx}]{count} in {notebook_path}"
-    try:
-        current = _load_notebook(notebook_path)
-    except NotebookNotFound:
-        return (
-            f"{header}:\n{run.summary()}\n[langstage-jupyter] {notebook_path} was deleted "
-            "or renamed while the cell ran, so its outputs were not saved."
-        )
-    idx = _find_ran_cell(current, cell, start_idx)
-    if idx is None:
-        return (
-            f"{header}:\n{run.summary()}\n[langstage-jupyter] The cell was deleted or "
-            f"changed while it ran, so its outputs were not saved to {notebook_path}."
-        )
-    target = current.cells[idx]
-    # A run that started replaces the cell's outputs with its own, partial ones
-    # included (that is what running a cell means in JupyterLab too).
-    target.execution_count = run.execution_count
-    target.outputs = run.outputs
-    _save_notebook(current, notebook_path)
+    with _locks(notebook_path).edit:
+        try:
+            current = _load_notebook(notebook_path)
+        except NotebookNotFound:
+            return (
+                f"{header}:\n{run.summary()}\n[langstage-jupyter] {notebook_path} was deleted "
+                "or renamed while the cell ran, so its outputs were not saved."
+            )
+        idx = _find_ran_cell(current, cell, start_idx)
+        if idx is None:
+            return (
+                f"{header}:\n{run.summary()}\n[langstage-jupyter] The cell was deleted or "
+                f"changed while it ran, so its outputs were not saved to {notebook_path}."
+            )
+        target = current.cells[idx]
+        # A run that started replaces the cell's outputs with its own, partial ones
+        # included (that is what running a cell means in JupyterLab too).
+        target.execution_count = run.execution_count
+        target.outputs = run.outputs
+        _save_notebook(current, notebook_path)
 
     # [...] is the positional index, as in every other tool; the kernel's In[N] counter
     # is a separate label so an index-tracking agent isn't pointed at another cell (gh #118).

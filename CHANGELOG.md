@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.68 - 2026-12-28
+
+### Fixed
+- **Several notebook calls in one message no longer lose cells or corrupt the notebook**
+  (gh #240). Models often send a few `insert_code_cell` calls together, and the agent runs
+  them in parallel. Each one loaded and saved the whole notebook, so usually one cell
+  survived, all of them reported success, and the file could end up as invalid JSON. Calls
+  on one notebook now take turns, in the order the model listed them, so "insert, then
+  execute the last cell" runs the new cell. First runs sent together start one kernel, not
+  one each.
+- **`execute_cell` uses the notebook's own kernel** (gh #241). A notebook that wasn't
+  already running always got `python3`, so one saved with a project or conda kernel ran
+  in the wrong environment. If the named kernel isn't installed, the tool says so and
+  runs nothing.
+
 ## 0.6.67 - 2026-12-27
 
 ### Changed

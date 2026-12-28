@@ -93,6 +93,7 @@ def test_a_new_session_is_posted_under_the_normalized_path(monkeypatch):
             return {"kernel": {"id": "KID-NEW"}}
 
     monkeypatch.setattr(nt.requests, "get", lambda *a, **k: NoSessions())
+    monkeypatch.setattr(nt, "_notebook_kernel_name", lambda path: "python3")  # gh #241
     monkeypatch.setattr(
         nt.requests, "post", lambda url, **k: posted.append(k["json"]) or Created()
     )

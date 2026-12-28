@@ -269,7 +269,7 @@ create, edit or run notebook cells.
 | `create_notebook` | A new empty notebook; never overwrites unless asked |
 | `insert_code_cell`, `insert_markdown_cell` | Add a cell at an index |
 | `modify_cell`, `delete_cell` | Replace a cell's source, or remove the cell |
-| `execute_cell` | Run a code cell in the notebook's kernel and store its outputs |
+| `execute_cell` | Run a code cell in the notebook's kernel and store its outputs. A notebook that isn't running yet gets the kernel it names (its `kernelspec`), else `python3` |
 
 `read_cell_outputs` is how the agent answers "why did cell 4 fail?" without running the
 cell again. It reads the notebook as last saved. The sidebar saves open notebooks with
