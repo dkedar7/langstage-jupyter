@@ -20,6 +20,8 @@ from . import config
 from langstage_core import apply_workspace, load_agent_spec, workspace_root
 from langstage_core.host import parse_agent_spec
 
+from .cell_approval import CellApprovals
+
 
 # Where the agent comes from; the chat error and /health name these (gh #195).
 AGENT_SETTING_HINT = "-a / LANGSTAGE_AGENT_SPEC / agent.spec in langstage.toml"
@@ -452,10 +454,24 @@ class AgentWrapper:
             yield {"error": str(e), "status": "error"}
             return
 
+        # Approvals that act on a cell show its code, and ask again if it changed (gh #246).
+        cells = self.__dict__.setdefault("_cell_approvals", CellApprovals())
+        if resume is None:
+            cells.forget(tid)
+        else:
+            again = cells.answer(tid, decisions)
+            if again:
+                for interrupt in again:
+                    yield {"status": "interrupt", "interrupt": cells.show(tid, interrupt)}
+                yield {"status": "complete", "outcome": "interrupted"}
+                return
+
         try:
             for chunk in stream_updates_sync(
                 self._agui_agent, agui_msg, tid, resume=resume, should_cancel=should_cancel
             ):
+                if chunk.get("status") == "interrupt" and isinstance(chunk.get("interrupt"), dict):
+                    chunk = {**chunk, "interrupt": cells.show(tid, chunk["interrupt"])}
                 yield chunk
         except Exception as e:
             yield {"error": f"Error executing agent: {str(e)}", "status": "error"}

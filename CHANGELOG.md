@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.72 - 2026-12-29
+
+### Added
+- **The approval card shows the code it will run** (gh #246). An approval for `execute_cell`
+  showed only a path and `cell_index: 0`. It now shows the cell's source, and so does one
+  for `delete_cell`. If the cell changes before you press Approve, nothing runs: the card
+  shows the new code and asks again.
+
+### Changed
+- **Rejecting a plain `interrupt("Send it?")` no longer runs the action** (gh langstage
+  #276). The answer was a dict, which is true in `if interrupt(...):`. Your graph now gets
+  `True`, `False` or the typed text. If it reads `interrupt(...)["decisions"]`, add
+  `"allowed_decisions": ["approve", "reject"]` to the payload. Needs langstage-core 1.1.0.
+
+### Docs
+- The README says that agents run cells without asking unless you turn approval on, and its
+  example agent turns it on with `interrupt_on={"execute_cell": True}` (gh #245).
+
 ## 0.6.71 - 2026-12-28
 
 ### Added

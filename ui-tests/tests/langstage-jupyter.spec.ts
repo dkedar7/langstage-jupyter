@@ -947,3 +947,42 @@ test('an approved call gets its result on the card shown before the pause', asyn
   await card.locator('summary').click();
   await expect(card.locator('.deepagents-tool-call-output')).toHaveText('ran it');
 });
+
+// ── gh #246: approving a cell shows its code ───────────────────────────────────────
+
+test('the approval card shows the cell code, and says when it changed', async ({ page }) => {
+  const frames = (source: string, cell_changed?: boolean) => [
+    {
+      status: 'interrupt',
+      interrupt: {
+        action_requests: [
+          { name: 'execute_cell', args: { notebook_path: 'spending.ipynb', cell_index: 0 } }
+        ],
+        review_configs: [],
+        allowed_decisions: ['approve', 'reject'],
+        cell_previews: [{ cell: 'spending.ipynb, cell 0', source }],
+        cell_changed
+      }
+    },
+    { status: 'complete', outcome: 'interrupted' }
+  ];
+  await stubStream(page, CHAT_URL, frames('total = df["amount"].sum()\nprint(total)'));
+  await stubStream(page, RESUME_URL, frames('print("something else")', true));
+  await sendInHealthyChat(page, 'total my spending');
+
+  const cards = page.locator('.deepagents-interrupt');
+  await expect(cards).toHaveCount(1, { timeout: 15_000 });
+  await expect(cards.first()).toContainText('spending.ipynb, cell 0');
+  await expect(cards.first().getByLabel('Cell code')).toHaveText(
+    'total = df["amount"].sum()\nprint(total)'
+  );
+  await expect(cards.first()).not.toContainText('cell_index');
+  await expect(cards.first().locator('.deepagents-interrupt-changed')).toHaveCount(0);
+
+  // The server found other code in the cell: the card comes back with it.
+  await cards.first().locator('.deepagents-approve-btn').click();
+  await expect(cards).toHaveCount(2, { timeout: 15_000 });
+  await expect(cards.nth(1).locator('.deepagents-interrupt-changed')).toBeVisible();
+  await expect(cards.nth(1).getByLabel('Cell code')).toHaveText('print("something else")');
+  await expect(cards.nth(1).locator('.deepagents-approve-btn')).toBeEnabled();
+});
