@@ -51,7 +51,7 @@ langstage-agui --agent my_agent.py:graph
 
 - **Chat Interface**: Sidebar for natural conversations with your agent. It streams the reply, tool calls, the todo list and the model's reasoning (in a collapsed **Thinking** block). Open a tool call to see its arguments and what it returned; one that failed says so
 - **Notebook Manipulation**: Built-in tools for creating, editing, and executing Jupyter notebooks
-- **Human-in-the-Loop**: Review and approve agent actions before execution
+- **Human-in-the-Loop**: Approve, edit or reject the actions you choose, before they happen. Agents run cells **without asking** unless you [turn approval on](#ask-before-running-a-cell)
 - **Context Awareness**: Automatically sends workspace and file context to your agent
 - **Custom Agents**: Use your own langgraph-compatible agents seamlessly
 - **Auto-Configuration**: Zero-config setup with automatic Jupyter server detection
@@ -255,8 +255,20 @@ agent = create_deep_agent(
     backend=FilesystemBackend(root_dir=workspace, virtual_mode=True),
     checkpointer=MemorySaver(),
     tools=[*NOTEBOOK_TOOLS],  # add your own tools too, e.g. [*NOTEBOOK_TOOLS, my_tool]
+    interrupt_on={"execute_cell": True},  # ask me before running a cell
 )
 ```
+
+#### Ask before running a cell
+
+`interrupt_on` names the tools that wait for you. With `execute_cell` in it, the sidebar shows
+the cell's code with **Approve**, **Edit** and **Reject**, and the cell runs only if you
+approve. If the cell changes before you answer, the sidebar shows the new code and asks again.
+Add `"delete_cell": True`, `"modify_cell": True` or any other tool the same way, or remove the
+line to let the agent run cells on its own.
+
+**The default agent doesn't ask.** It runs each cell right after writing it. To be asked, use
+your own agent, like the one above.
 
 Leave out `NOTEBOOK_TOOLS` and the agent can still read and write files, but it can't
 create, edit or run notebook cells.

@@ -57,6 +57,17 @@ interface InterruptData {
    * HumanInterrupt list shape has no review_configs at all, so this is the field to read.
    */
   allowed_decisions?: string[];
+  /** The code of each action's cell, when the action names one by index (gh #246). */
+  cell_previews?: (CellPreview | null)[];
+  /** An approved cell changed after it was shown, so the approval is asked again. */
+  cell_changed?: boolean;
+}
+
+/** The cell an action acts on: its source, or why that couldn't be read. */
+interface CellPreview {
+  cell: string;
+  source?: string;
+  error?: string;
 }
 
 /**
@@ -139,7 +150,14 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
       <div className="deepagents-interrupt-header">
         Approval required
       </div>
+      {interrupt.cell_changed && (
+        <div className="deepagents-interrupt-changed" role="status">
+          The cell changed after you were shown it, so nothing ran. Check the code below and
+          answer again.
+        </div>
+      )}
       {actions.map((action, idx) => {
+        const cell = interrupt.cell_previews?.[idx];
         const args = displayArgs(action);
         return (
           <div key={idx} className="deepagents-interrupt-description">
@@ -156,7 +174,19 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
                 {action.question && (
                   <div className="deepagents-interrupt-question">{action.question}</div>
                 )}
-                {args && (
+                {cell && (
+                  <div className="deepagents-interrupt-cell">
+                    <div className="deepagents-interrupt-cell-name">{cell.cell}</div>
+                    {cell.source !== undefined ? (
+                      <pre className="deepagents-interrupt-args" tabIndex={0} aria-label="Cell code">
+                        {cell.source || '(empty cell)'}
+                      </pre>
+                    ) : (
+                      <div>The cell&apos;s code couldn&apos;t be loaded. {cell.error}</div>
+                    )}
+                  </div>
+                )}
+                {args && cell?.source === undefined && (
                   <pre className="deepagents-interrupt-args">
                     {JSON.stringify(args, null, 2)}
                   </pre>

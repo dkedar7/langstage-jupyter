@@ -959,6 +959,24 @@
   white-space: pre-wrap;
 }
 
+.deepagents-interrupt-cell {
+  margin-top: 8px;
+}
+
+.deepagents-interrupt-cell-name {
+  font-weight: 600;
+}
+
+.deepagents-interrupt-cell .deepagents-interrupt-args {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.deepagents-interrupt-changed {
+  margin: 8px 0;
+  font-weight: 600;
+}
+
 .deepagents-interrupt-args {
   margin: 8px 0 0 0;
   padding: 8px 10px;
