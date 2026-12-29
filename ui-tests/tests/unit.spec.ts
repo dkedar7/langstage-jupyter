@@ -9,7 +9,7 @@ import {
   summarizeActions,
   uniformDecisions
 } from '../../src/interrupt';
-import { SSELineBuffer, TurnAccumulator } from '../../src/stream';
+import { attachResult, resultText, SSELineBuffer, TurnAccumulator } from '../../src/stream';
 import {
   needsSave,
   saveBeforeTurn,
@@ -29,6 +29,47 @@ import {
  * Unit tests for the sidebar's plain logic. They import `src/` directly and need
  * no browser; Playwright is just the runner this repo already has.
  */
+
+test.describe('tool results (gh #222)', () => {
+  const calls = [
+    { id: 'c1', name: 'read_cell', args: {} },
+    { id: 'c2', name: 'execute_cell', args: {} }
+  ];
+  const result = (id: string, text: unknown, tool_status = 'success') => ({
+    status: 'streaming',
+    tool_result: text,
+    id,
+    tool_status
+  });
+
+  test('each result goes on the call it answers', () => {
+    const turn = new TurnAccumulator();
+    turn.add({ status: 'streaming', tool_calls: calls });
+    const before = turn.snapshot();
+    turn.add(result('c2', 'KeyError: region', 'error'));
+    turn.add(result('c1', ''));
+    const [first, second] = turn.snapshot().toolCalls;
+    expect([first.result, first.failed]).toEqual(['', false]);
+    expect([second.result, second.failed]).toEqual(['KeyError: region', true]);
+    // React state already holds the earlier snapshot, so it must not change.
+    expect(before.toolCalls[1].result).toBeUndefined();
+  });
+
+  test('a result for a call that is not there, or has one, attaches to nothing', () => {
+    expect(attachResult(calls, result('c9', 'x'))).toBeUndefined();
+    expect(attachResult(undefined, result('c1', 'x'))).toBeUndefined();
+    expect(attachResult([{ ...calls[0], result: 'old' }], result('c1', 'x'))).toBeUndefined();
+    expect(attachResult(calls, { tool_result: 'x' })).toBeUndefined();
+  });
+
+  test('terminal colors are dropped, objects are JSON, and a huge result is cut', () => {
+    expect(resultText('\u001b[0;31mKeyError\u001b[0m: 1')).toBe('KeyError: 1');
+    expect(resultText({ a: 1 })).toBe('{\n  "a": 1\n}');
+    expect(resultText(null)).toBe('null');
+    const long = resultText('x'.repeat(20050));
+    expect(long.endsWith('… (50 more characters)')).toBe(true);
+  });
+});
 
 test.describe('apiUrl (gh #170)', () => {
   test('a root base URL', () => {

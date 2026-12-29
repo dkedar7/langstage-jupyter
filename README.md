@@ -49,7 +49,7 @@ langstage-agui --agent my_agent.py:graph
 
 ## Features
 
-- **Chat Interface**: Sidebar for natural conversations with your agent. It streams the reply, tool calls, the todo list and the model's reasoning (in a collapsed **Thinking** block)
+- **Chat Interface**: Sidebar for natural conversations with your agent. It streams the reply, tool calls, the todo list and the model's reasoning (in a collapsed **Thinking** block). Open a tool call to see its arguments and what it returned; one that failed says so
 - **Notebook Manipulation**: Built-in tools for creating, editing, and executing Jupyter notebooks
 - **Human-in-the-Loop**: Review and approve agent actions before execution
 - **Context Awareness**: Automatically sends workspace and file context to your agent

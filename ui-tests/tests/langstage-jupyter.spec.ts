@@ -887,3 +887,63 @@ test("the agent's progress updates show while it works, and go when it replies",
   });
   await expect(progress).toHaveCount(0);
 });
+
+// ── tool results (gh #222) ───────────────────────────────────────────────────────────
+
+test('a tool card shows what the tool returned, and that it failed', async ({ page }) => {
+  await stubStream(page, CHAT_URL, [
+    {
+      status: 'streaming',
+      tool_calls: [
+        { id: 'c1', name: 'read_cell', args: { cell_index: 0 } },
+        { id: 'c2', name: 'execute_cell', args: { cell_index: 0 } }
+      ]
+    },
+    { status: 'streaming', tool_result: "df['region']", id: 'c1', tool_status: 'success' },
+    {
+      status: 'streaming',
+      tool_result: "Traceback:\n  KeyError: 'region'",
+      id: 'c2',
+      tool_status: 'error'
+    },
+    { status: 'streaming', chunk: 'It fails.', node: 'model', message_id: 'm1' },
+    { status: 'complete', outcome: 'complete' }
+  ]);
+  await sendInHealthyChat(page, 'why?');
+  const cards = page.locator('.deepagents-tool-call');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(1).locator('summary')).toContainText('failed');
+  await expect(cards.nth(0).locator('summary')).not.toContainText('failed');
+  // Collapsed until asked for.
+  const output = cards.nth(1).locator('.deepagents-tool-call-output');
+  await expect(output).toBeHidden();
+  await cards.nth(1).locator('summary').click();
+  await expect(output).toBeVisible();
+  await expect(output).toHaveText("Traceback:\n  KeyError: 'region'", { useInnerText: true });
+});
+
+test('an approved call gets its result on the card shown before the pause', async ({ page }) => {
+  await stubStream(page, CHAT_URL, [
+    { status: 'streaming', tool_calls: [{ id: 'c1', name: 'execute_cell', args: {} }] },
+    {
+      status: 'interrupt',
+      interrupt: {
+        action_requests: [{ name: 'execute_cell', args: {} }],
+        allowed_decisions: ['approve', 'reject']
+      }
+    },
+    { status: 'complete', outcome: 'interrupted' }
+  ]);
+  await stubStream(page, RESUME_URL, [
+    { status: 'streaming', tool_result: 'ran it', id: 'c1', tool_status: 'success' },
+    { status: 'streaming', chunk: 'All done.', node: 'model', message_id: 'm2' },
+    { status: 'complete', outcome: 'complete' }
+  ]);
+  await sendInHealthyChat(page, 'run it');
+  await page.locator('.deepagents-approve-btn').click();
+  await expect(page.locator('.deepagents-chat-messages')).toContainText('All done.');
+  const card = page.locator('.deepagents-tool-call');
+  await expect(card).toHaveCount(1);
+  await card.locator('summary').click();
+  await expect(card.locator('.deepagents-tool-call-output')).toHaveText('ran it');
+});

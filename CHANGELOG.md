@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.71 - 2026-12-28
+
+### Added
+- **A tool card shows what the tool returned** (gh #222). Open it to read the result under
+  the arguments: a cell's output, or the traceback the agent saw. A call that failed says
+  **failed** without opening it. After an approval, the result lands on the card you
+  approved. Very long results are cut at 20,000 characters.
+
 ## 0.6.70 - 2026-12-28
 
 ### Fixed

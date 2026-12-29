@@ -9,6 +9,41 @@ export interface ToolCall {
   id: string;
   name: string;
   args: Record<string, any>;
+  /** What the tool returned, once its `tool_result` frame arrived (gh #222). */
+  result?: string;
+  /** The tool raised, or was rejected. */
+  failed?: boolean;
+}
+
+/** Longest result a card keeps. Core caps a result too; this bounds a long chat. */
+const RESULT_LIMIT = 20000;
+
+/** A `tool_result` frame's text, ready to show: no terminal colors, and bounded. */
+export function resultText(result: unknown): string {
+  const raw = typeof result === 'string' ? result : JSON.stringify(result, null, 2) ?? '';
+  // eslint-disable-next-line no-control-regex
+  const text = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+  return text.length > RESULT_LIMIT
+    ? `${text.slice(0, RESULT_LIMIT)}\n… (${text.length - RESULT_LIMIT} more characters)`
+    : text;
+}
+
+/**
+ * Put a `tool_result` frame's result on the call it answers. Returns the new list, or
+ * undefined when none of `calls` is waiting for it: a call approved after a pause
+ * returns on the resume stream, and its card is in an earlier message.
+ */
+export function attachResult(calls: ToolCall[] | undefined, frame: any): ToolCall[] | undefined {
+  const index = (calls ?? []).findIndex(c => c.id === frame.id && c.result === undefined);
+  if (!calls || !frame.id || index < 0) {
+    return undefined;
+  }
+  const answered: ToolCall = {
+    ...calls[index],
+    result: resultText(frame.tool_result),
+    failed: frame.tool_status === 'error'
+  };
+  return calls.map((c, i) => (i === index ? answered : c));
 }
 
 /** One row of the agent's todo list. */
@@ -81,6 +116,10 @@ export class TurnAccumulator {
 
   /** Fold in one `status: "streaming"` frame. */
   add(frame: any): void {
+    if (frame.tool_result !== undefined) {
+      this.turn.toolCalls = attachResult(this.turn.toolCalls, frame) ?? this.turn.toolCalls;
+    }
+
     if (Array.isArray(frame.tool_calls)) {
       frame.tool_calls.forEach((tc: ToolCall) => this.turn.toolCalls.push({ ...tc }));
       // A tool break ends the current text run, so text after it starts a new
