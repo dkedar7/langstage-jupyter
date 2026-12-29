@@ -649,7 +649,17 @@
   color: var(--da-foreground-muted);
 }
 
+.deepagents-tool-call-failed {
+  margin-left: var(--da-space-2);
+  color: var(--jp-error-color1);
+  font-size: var(--da-text-sm);
+}
+
 .deepagents-tool-call-output {
+  max-height: 260px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  cursor: text;
   margin: 10px 0 0 0;
   padding: 10px 12px;
   background: var(--da-surface-elevated);

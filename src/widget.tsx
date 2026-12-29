@@ -16,7 +16,7 @@ import {
   summarizeActions,
   uniformDecisions
 } from './interrupt';
-import { SSELineBuffer, TodoItem, ToolCall, TurnAccumulator } from './stream';
+import { attachResult, SSELineBuffer, TodoItem, ToolCall, TurnAccumulator } from './stream';
 import type { IRenderMime } from '@jupyterlab/rendermime';
 import { AssistantMarkdown } from './markdown';
 import { Send, RotateCw, Trash2, Square, Circle, CheckCircle2, ArrowRight } from 'lucide-react';
@@ -487,6 +487,19 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
     );
   };
 
+  // Put a result on the latest message that has the call it answers (gh #222).
+  const attachToEarlierCall = (frame: any) => {
+    setMessages(prev => {
+      for (let i = prev.length - 1; i >= 0; i--) {
+        const toolCalls = attachResult(prev[i].toolCalls, frame);
+        if (toolCalls) {
+          return prev.map((m, j) => (j === i ? { ...m, toolCalls } : m));
+        }
+      }
+      return prev;
+    });
+  };
+
   // Show a failed request (e.g. a non-2xx status) as the turn's error message,
   // rather than ending the turn with nothing (gh #170).
   const showTurnError = (id: string, error: unknown, fallback: string) => {
@@ -541,6 +554,14 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
         setProgress(data.text || '');
       } else if (data.status === 'streaming') {
         setProgress('');
+        if (
+          data.tool_result !== undefined &&
+          !turn.snapshot().toolCalls.some(call => call.id === data.id)
+        ) {
+          // The call was made before a pause: its card is in an earlier message.
+          attachToEarlierCall(data);
+          return;
+        }
         turn.add(data);
         upsertAssistantMessage(assistantMessageId, turnFields());
       } else if (data.status === 'interrupt') {
@@ -939,10 +960,23 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
                       <details key={idx} className="deepagents-tool-call">
                         <summary className="deepagents-tool-call-summary">
                           {toolCall.name}
+                          {toolCall.failed && (
+                            <span className="deepagents-tool-call-failed">failed</span>
+                          )}
                         </summary>
                         <div className="deepagents-tool-call-args">
                           {formatToolArgs(toolCall.args)}
                         </div>
+                        {toolCall.result !== undefined && (
+                          <div
+                            className="deepagents-tool-call-output"
+                            role="region"
+                            aria-label={`Result of ${toolCall.name}`}
+                            tabIndex={0}
+                          >
+                            {toolCall.result || '(no output)'}
+                          </div>
+                        )}
                       </details>
                     ))}
                   </div>
