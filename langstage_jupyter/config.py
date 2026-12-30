@@ -9,6 +9,7 @@ env+defaults view (no TOML) kept for back-compat with existing call sites
 """
 import math
 import os
+import sys
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -169,6 +170,9 @@ class LabConfig(HostConfig):
     # The sidebar saves open notebooks before each turn, so the notebook tools
     # read the run the user is asking about rather than the last autosave (gh #207).
     save_before_turn: bool = True
+    # The default agent waits for the person before it runs or deletes a cell. Agents
+    # you bring decide this themselves, with deepagents' ``interrupt_on``.
+    ask_before_run: bool = False
 
     _ENV: ClassVar[dict] = {
         "agent_module": ("DEEPAGENT_AGENT_MODULE", str),
@@ -193,6 +197,7 @@ class LabConfig(HostConfig):
         "virtual_mode": ("DEEPAGENT_VIRTUAL_MODE", _env_bool_strict),
         "execute_timeout": ("DEEPAGENT_EXECUTE_TIMEOUT", float),
         "save_before_turn": ("DEEPAGENT_SAVE_BEFORE_TURN", _env_bool_strict),
+        "ask_before_run": ("DEEPAGENT_ASK_BEFORE_RUN", _env_bool_strict),
     }
     _TOML: ClassVar[dict] = {
         "agent_module": "agent.module",
@@ -204,6 +209,7 @@ class LabConfig(HostConfig):
         "virtual_mode": "jupyter.virtual_mode",
         "execute_timeout": "jupyter.execute_timeout",
         "save_before_turn": "jupyter.save_before_turn",
+        "ask_before_run": "jupyter.ask_before_run",
     }
 
     # Semantic checks core's resolve() runs after every layer; a value that raises here
@@ -225,7 +231,19 @@ class LabConfig(HostConfig):
         """
         cfg = super().resolve(**kwargs)
         cfg._cap_temperature_for_provider()
+        cfg._ask_when_unreadable()
         return cfg
+
+    def _ask_when_unreadable(self) -> None:
+        """An ``ask_before_run`` that isn't true or false turns asking ON. Falling back to the
+        default, as other settings do, would run cells unasked for someone who tried to turn
+        asking on."""
+        issues = getattr(self, "_value_issues", None) or []
+        if self.ask_before_run or not any(i.get("field") == "ask_before_run" for i in issues):
+            return
+        self.ask_before_run = True
+        print("note: the default agent asks before it runs a cell anyway, because ask_before_run couldn't be read.",
+              file=sys.stderr)
 
     def _cap_temperature_for_provider(self) -> None:
         temperature = self.model_temperature
@@ -412,3 +430,4 @@ VIRTUAL_MODE = _cfg.virtual_mode
 # read only DEEPAGENT_EXECUTE_TIMEOUT). agent.py reads this constant.
 EXECUTE_TIMEOUT = _cfg.execute_timeout
 SAVE_BEFORE_TURN = _cfg.save_before_turn
+ASK_BEFORE_RUN = _cfg.ask_before_run

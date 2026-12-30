@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.74 - 2026-12-30
+
+### Added
+- **The default agent can ask before it runs a cell.** Set `LANGSTAGE_ASK_BEFORE_RUN=true`, or
+  `ask_before_run = true` under `[jupyter]` in `langstage.toml`, and it waits for your approval
+  before it runs or deletes a cell. Before, this needed your own agent file. It is off by
+  default. A value that isn't true or false turns it on, with a note.
+
 ## 0.6.73 - 2026-12-30
 
 ### Fixed
