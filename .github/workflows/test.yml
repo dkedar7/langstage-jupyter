@@ -8,6 +8,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -102,6 +105,10 @@ jobs:
         with:
           node-version: '20'
       - name: Build the prebuilt labextension (lets the pip build hook skip npm)
+        env:
+          # jupyter-builder looks up JupyterLab's core metadata through the GitHub
+          # API. Without a token, shared runners hit "rate limit exceeded".
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m pip install --upgrade pip "jupyterlab>=4.0,<5"
           jlpm install --no-immutable
@@ -135,6 +142,10 @@ jobs:
           node-version: '20'
       - uses: astral-sh/setup-uv@v5
       - name: Build a release wheel with the real release command (fresh labextension)
+        env:
+          # jupyter-builder looks up JupyterLab's core metadata through the GitHub
+          # API. Without a token, shared runners hit "rate limit exceeded".
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -m pip install --upgrade pip "jupyterlab>=4.0,<5"
           jlpm install --no-immutable

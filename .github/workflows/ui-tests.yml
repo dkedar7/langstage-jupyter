@@ -8,6 +8,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   ui-tests:
     runs-on: ubuntu-latest
@@ -32,6 +35,10 @@ jobs:
           pip install "jupyterlab>=4.0,<5"
 
       - name: Build + install the extension
+        env:
+          # jupyter-builder looks up JupyterLab's core metadata through the GitHub
+          # API. Without a token, shared runners hit "rate limit exceeded".
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           # Mirrors the proven local install order (setup_and_install.sh):
           # build the prebuilt labextension first, then install + link.
