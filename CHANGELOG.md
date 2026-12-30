@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.73 - 2026-12-30
+
+### Fixed
+- **Only the code you approved can run** (gh #248). When the agent added or edited a cell and
+  ran it in the same message, the approval card showed the cell that was there before, and
+  Approve ran the new one unseen. `execute_cell` and `delete_cell` now refuse a cell that
+  isn't the one on the card, and the agent has to ask again with the current code.
+
 ## 0.6.72 - 2026-12-29
 
 ### Added

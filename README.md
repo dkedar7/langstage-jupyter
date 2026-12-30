@@ -264,6 +264,8 @@ agent = create_deep_agent(
 `interrupt_on` names the tools that wait for you. With `execute_cell` in it, the sidebar shows
 the cell's code with **Approve**, **Edit** and **Reject**, and the cell runs only if you
 approve. If the cell changes before you answer, the sidebar shows the new code and asks again.
+Only the code you saw can run: if the agent changes the notebook and runs the cell in one
+message, the run is refused and it has to ask again.
 Add `"delete_cell": True`, `"modify_cell": True` or any other tool the same way, or remove the
 line to let the agent run cells on its own.
 

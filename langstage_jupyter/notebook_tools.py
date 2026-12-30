@@ -39,6 +39,7 @@ import time
 import urllib.parse
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Annotated, Any, Optional
 
 import nbformat
@@ -46,6 +47,7 @@ import requests
 from jupyter_client import BlockingKernelClient, find_connection_file
 
 from langstage_jupyter import config
+from langstage_jupyter.cell_approval import take_approved
 
 try:
     from langgraph.prebuilt import ToolRuntime
@@ -201,6 +203,21 @@ def _in_requested_order(runtime: Any):
 _TOOL_NAMES: set[str] = set()
 
 
+#: What the person was shown when they approved the call now running, if they were asked.
+_APPROVED_CELL: ContextVar[Optional[dict]] = ContextVar("approved_cell", default=None)
+
+
+def _check_approved(cell, action: str) -> None:
+    """Refuse to act on a cell that isn't the code its approval showed (gh #248)."""
+    shown = _APPROVED_CELL.get()
+    if shown is not None and shown.get("source") != cell.source:
+        raise NotebookToolError(
+            f"nothing was {action}. The person approved other code than this cell holds now: "
+            "the notebook changed after they were asked, for example by an earlier call in the "
+            "same message. Make this call again, on its own, so they can see the current code."
+        )
+
+
 def _notebook_tool(fn=None, *, locked: bool = True):
     """What every notebook tool shares.
 
@@ -219,8 +236,15 @@ def _notebook_tool(fn=None, *, locked: bool = True):
 
     @functools.wraps(fn)
     def wrapper(*args, runtime=None, **kwargs):
-        path = signature.bind(*args, **kwargs).arguments["notebook_path"]
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        path = bound.arguments["notebook_path"]
         with _in_requested_order(runtime):
+            config_ = getattr(runtime, "config", None) or {}
+            approved = _APPROVED_CELL.set(take_approved(
+                (config_.get("configurable") or {}).get("thread_id"),
+                fn.__name__, path, bound.arguments.get("cell_index"),
+            ))
             try:
                 if not locked:
                     return fn(*args, **kwargs)
@@ -228,6 +252,8 @@ def _notebook_tool(fn=None, *, locked: bool = True):
                     return fn(*args, **kwargs)
             except NotebookToolError as e:
                 return f"Error: {e}"
+            finally:
+                _APPROVED_CELL.reset(approved)
 
     runtime_param = inspect.Parameter(
         "runtime", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=ToolRuntime
@@ -1081,6 +1107,7 @@ def delete_cell(
     if err:
         return err
 
+    _check_approved(nb.cells[cell_index], "deleted")
     nb.cells.pop(cell_index)
     _save_notebook(nb, notebook_path)
     return f"Deleted cell at index {cell_index} in {notebook_path}"
@@ -1131,6 +1158,7 @@ def _execute_cell(notebook_path: str, cell_index: int) -> str:
     cell = nb.cells[cell_index]
     if cell.cell_type != "code":
         return f"Error: Cell {cell_index} is not a code cell"
+    _check_approved(cell, "run")
 
     try:
         client = _connect_kernel(notebook_path)

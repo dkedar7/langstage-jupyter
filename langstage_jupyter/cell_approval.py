@@ -4,8 +4,14 @@
 ``cell_index: 0`` and the person approved code they couldn't see. The interrupt sent to
 the sidebar now carries each such cell's source, read the way the tool itself will read
 it, and an Approve is checked against the notebook again before it is sent.
+
+That check can't see a change the agent asked for in the same message: the middleware
+pauses before any of the message's calls run, so an ``insert_code_cell`` listed before the
+``execute_cell`` runs after the Approve. The approved code is therefore also handed to the
+tool, which refuses to act on anything else (gh #248).
 """
 
+import threading
 from typing import Any, Dict, List, Optional
 
 #: Tools whose arguments name an existing cell without showing it.
@@ -39,6 +45,39 @@ def cell_preview(action: Any) -> Optional[Dict[str, str]]:
         return {"cell": label, "error": f"{type(e).__name__}: {e}"}
 
 
+#: Thread id -> its approved calls that haven't run yet: ``(call, the source shown)``.
+_APPROVED: Dict[str, List[tuple]] = {}
+_APPROVED_GUARD = threading.Lock()
+
+
+def _call_key(name: Any, path: Any, index: Any) -> tuple:
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        pass
+    return name, path, index
+
+
+def _approve(thread_id: str, calls: List[tuple]) -> None:
+    with _APPROVED_GUARD:
+        if calls:
+            _APPROVED[thread_id] = calls
+        else:
+            _APPROVED.pop(thread_id, None)
+
+
+def take_approved(thread_id: Any, name: str, path: Any, index: Any) -> Optional[Dict[str, str]]:
+    """The preview a person approved for this call, once, or ``None`` if none was asked."""
+    key = _call_key(name, path, index)
+    with _APPROVED_GUARD:
+        calls = _APPROVED.get(thread_id) or []
+        for i, (call, preview) in enumerate(calls):
+            if call == key:
+                del calls[i]
+                return preview
+    return None
+
+
 class CellApprovals:
     """The cells each paused thread's approvals showed, to notice one that changed."""
 
@@ -61,6 +100,8 @@ class CellApprovals:
         because they are answered together; the changed ones have ``cell_changed``.
         """
         paused = self._paused.pop(thread_id, [])
+        _approve(thread_id, [])
+        approved = []
         changed = False
         again = []
         for interrupt in paused:
@@ -72,14 +113,23 @@ class CellApprovals:
             interrupt = {k: v for k, v in interrupt.items() if k != "cell_changed"}
             if any(shown):
                 now = [cell_preview(a) for a in interrupt["action_requests"]]
-                if any(
-                    isinstance(d, dict) and d.get("type") in ("approve", "accept") and a != b
-                    for d, a, b in zip(mine, shown, now)
-                ):
-                    changed = interrupt["cell_changed"] = True
+                for d, a, b, action in zip(mine, shown, now, interrupt["action_requests"]):
+                    if not a or not isinstance(d, dict) or d.get("type") not in ("approve", "accept"):
+                        continue
+                    if a != b:
+                        changed = interrupt["cell_changed"] = True
+                    args = action["args"]
+                    key = _call_key(
+                        action["name"], args["notebook_path"], args.get("cell_index", -1)
+                    )
+                    approved.append((key, a))
                 interrupt["cell_previews"] = now
             again.append(interrupt)
-        return again if changed else []
+        if changed:
+            return again
+        _approve(thread_id, approved)
+        return []
 
     def forget(self, thread_id: str) -> None:
         self._paused.pop(thread_id, None)
+        _approve(thread_id, [])
