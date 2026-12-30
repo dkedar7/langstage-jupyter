@@ -94,6 +94,18 @@ Assistant:
 - NEVER write a code cell and leave it unexecuted.
 """
 
+# With ``ask_before_run`` on, these wait for the person. Only the code on the approval card
+# can run, so a cell written and run in one message would be refused: say so up front.
+interrupt_on = {}
+if config.ASK_BEFORE_RUN:
+    interrupt_on = {"execute_cell": True, "delete_cell": True}
+    system_prompt += """
+# Approval:
+- The user approves each `execute_cell` and `delete_cell` call and sees the cell's code first. Call them as usual; do not ask for permission in text.
+- Insert or modify a cell in one step, wait for the result, and run it in the next step. A cell changed and run in the same step is refused.
+- If the user rejects a call, do not repeat it. Do what they said instead, or ask. A cell they declined to run may stay unexecuted.
+"""
+
 # Build the chat model so MODEL_TEMPERATURE is actually applied.
 chat_model = init_chat_model(MODEL_NAME, temperature=MODEL_TEMPERATURE)
 
@@ -106,6 +118,7 @@ agent = _build_default_agent(
     system_prompt=system_prompt,
     tools=list(NOTEBOOK_TOOLS),
     virtual_mode=config.VIRTUAL_MODE,
+    **({"interrupt_on": interrupt_on} if interrupt_on else {}),
 )
 
 # Log configuration if in debug mode
@@ -114,4 +127,5 @@ if config.DEBUG:
     print(f"  Workspace: {WORKSPACE}")
     print(f"  Model: {MODEL_NAME}")
     print(f"  Virtual Mode: {config.VIRTUAL_MODE}")
+    print(f"  Ask Before Run: {config.ASK_BEFORE_RUN}")
     print(f"  Jupyter Server: {config.JUPYTER_SERVER_URL}")

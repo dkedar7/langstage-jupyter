@@ -269,8 +269,21 @@ message, the run is refused and it has to ask again.
 Add `"delete_cell": True`, `"modify_cell": True` or any other tool the same way, or remove the
 line to let the agent run cells on its own.
 
-**The default agent doesn't ask.** It runs each cell right after writing it. To be asked, use
-your own agent, like the one above.
+**The default agent doesn't ask** unless you turn it on. It then waits before it runs or deletes
+a cell:
+
+```bash
+LANGSTAGE_ASK_BEFORE_RUN=true langstage-jupyter
+```
+
+or, in `langstage.toml`:
+
+```toml
+[jupyter]
+ask_before_run = true
+```
+
+This setting is for the default agent. Your own agent uses `interrupt_on`, as above.
 
 Leave out `NOTEBOOK_TOOLS` and the agent can still read and write files, but it can't
 create, edit or run notebook cells.
@@ -358,6 +371,7 @@ All configuration uses the `LANGSTAGE_` prefix (the pre-rename `DEEPAGENT_` name
 | `LANGSTAGE_JUPYTER_TOKEN` | Jupyter auth token | Auto-generated | Optional: pins the launcher's token |
 | `LANGSTAGE_MODEL_TEMPERATURE` | Default agent's sampling temperature | `0.0` | Optional |
 | `LANGSTAGE_SAVE_BEFORE_TURN` | Save open notebooks before each turn (`jupyter.save_before_turn`) | `true` | Optional: `false` to leave saving to you |
+| `LANGSTAGE_ASK_BEFORE_RUN` | The default agent asks before it runs or deletes a cell (`jupyter.ask_before_run`) | `false` | Optional: `true` to approve each run |
 | `ANTHROPIC_API_KEY` | Anthropic API key | None | Required for default agent |
 
 When using the `langstage-jupyter` launcher, `LANGSTAGE_JUPYTER_SERVER_URL` and `LANGSTAGE_JUPYTER_TOKEN` are automatically configured and don't need to be set. To pin the launcher's token, set `LANGSTAGE_JUPYTER_TOKEN` (or `jupyter.token` in `langstage.toml`). The launcher picks the token in this order: `--IdentityProvider.token`, then `LANGSTAGE_JUPYTER_TOKEN` (legacy `DEEPAGENT_JUPYTER_TOKEN`, with a deprecation notice), then `JUPYTER_TOKEN`, then a generated one. The `.env.example` placeholder `change-me` is refused (exit 64), so a copied example never pins a guessable token.
