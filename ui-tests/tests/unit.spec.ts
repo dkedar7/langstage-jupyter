@@ -553,3 +553,11 @@ test.describe('several approvals of one turn', () => {
     expect(answerLabel([{ type: 'respond', message: 'main' }])).toBe('Respond: main');
   });
 });
+
+test('no tool that changes a notebook offers Respond (gh #252)', () => {
+  const all = ['approve', 'edit', 'reject', 'respond'];
+  for (const name of ['modify_cell', 'insert_code_cell', 'insert_markdown_cell', 'create_notebook']) {
+    expect(offersRespond([{ name, args: {} }], all)).toBe(false);
+  }
+  expect(offersRespond([{ name: 'ask_user', args: {} }], all)).toBe(true);
+});
