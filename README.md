@@ -274,7 +274,8 @@ agent run cells on its own.
 
 `"some_tool": True` also allows **Respond**, which sends your text to the agent as the tool's
 result without running the tool. Use it for a tool that asks you something. The sidebar never
-offers it for `execute_cell` and `delete_cell`, where the agent would think the cell ran.
+offers it for the tools that run or change a notebook, where the agent would think it had
+happened.
 
 **The default agent doesn't ask** unless you turn it on. It then waits before it runs or deletes
 a cell:

@@ -87,10 +87,17 @@ export interface RespondDecision {
 }
 
 /**
- * Tools that act on a cell. `respond` makes the typed text the tool's own result, so the
- * agent would believe the cell ran (gh #252).
+ * Tools that run or change a notebook. `respond` makes the typed text the tool's own result, so the
+ * agent would believe it had happened (gh #252).
  */
-const CELL_TOOLS = ['execute_cell', 'delete_cell'];
+const CELL_TOOLS = [
+  'execute_cell',
+  'delete_cell',
+  'modify_cell',
+  'insert_code_cell',
+  'insert_markdown_cell',
+  'create_notebook'
+];
 
 const isCellTool = (action: ActionSummary) => CELL_TOOLS.includes(action.name);
 
