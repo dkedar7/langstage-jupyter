@@ -67,4 +67,6 @@ def test_next_turn_succeeds_after_stop_during_a_tool():
     state = asyncio.run(agent.graph.aget_state({"configurable": {"thread_id": "t237"}}))
     results = [m for m in state.values["messages"] if isinstance(m, ToolMessage)]
     assert [m.tool_call_id for m in results] == ["call-1"]
-    assert "cancel" in str(results[0].content).lower()
+    # "cancelled" before langstage-core 1.1.2, "It was stopped, or the tool failed" since.
+    text = str(results[0].content).lower()
+    assert "cancel" in text or "stopped" in text

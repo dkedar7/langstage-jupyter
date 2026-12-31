@@ -249,13 +249,14 @@ from langstage_jupyter.notebook_tools import NOTEBOOK_TOOLS
 workspace = os.getenv('LANGSTAGE_WORKSPACE_ROOT', '.')
 
 # Create your custom agent
-agent = create_deep_agent(
+graph = create_deep_agent(
     name="my-custom-agent",  # Optional: name shown in chat interface
     model="anthropic:claude-sonnet-4-6",
     backend=FilesystemBackend(root_dir=workspace, virtual_mode=True),
     checkpointer=MemorySaver(),
     tools=[*NOTEBOOK_TOOLS],  # add your own tools too, e.g. [*NOTEBOOK_TOOLS, my_tool]
-    interrupt_on={"execute_cell": True},  # ask me before running a cell
+    # Ask me before running a cell
+    interrupt_on={"execute_cell": {"allowed_decisions": ["approve", "edit", "reject"]}},
 )
 ```
 
@@ -263,11 +264,17 @@ agent = create_deep_agent(
 
 `interrupt_on` names the tools that wait for you. With `execute_cell` in it, the sidebar shows
 the cell's code with **Approve**, **Edit** and **Reject**, and the cell runs only if you
-approve. If the cell changes before you answer, the sidebar shows the new code and asks again.
-Only the code you saw can run: if the agent changes the notebook and runs the cell in one
-message, the run is refused and it has to ask again.
-Add `"delete_cell": True`, `"modify_cell": True` or any other tool the same way, or remove the
-line to let the agent run cells on its own.
+approve. To say why you reject, or what to do instead, type it before you press **Reject**: the
+agent is told that the cell didn't run, with your words. If the cell changes before you
+answer, the sidebar shows the new code and asks again. Only the code you saw can run: if the
+agent changes the notebook and runs the cell in one message, or you edit the call to name
+another cell, the run is refused and it has to ask again.
+Add `delete_cell`, `modify_cell` or any other tool the same way, or remove the line to let the
+agent run cells on its own.
+
+`"some_tool": True` also allows **Respond**, which sends your text to the agent as the tool's
+result without running the tool. Use it for a tool that asks you something. The sidebar never
+offers it for `execute_cell` and `delete_cell`, where the agent would think the cell ran.
 
 **The default agent doesn't ask** unless you turn it on. It then waits before it runs or deletes
 a cell:
@@ -310,7 +317,7 @@ Set the `LANGSTAGE_AGENT_SPEC` environment variable to point to your agent:
 
 ```bash
 # Format: path/to/file.py:variable_name
-export LANGSTAGE_AGENT_SPEC=./my_agent.py:agent
+export LANGSTAGE_AGENT_SPEC=./my_agent.py:graph
 ```
 
 Then launch as normal:
@@ -331,7 +338,7 @@ Agents configured for langstage-jupyter work seamlessly with every other LangSta
 
 ```bash
 # Same configuration works everywhere!
-export LANGSTAGE_AGENT_SPEC=./my_agent.py:agent
+export LANGSTAGE_AGENT_SPEC=./my_agent.py:graph
 export LANGSTAGE_WORKSPACE_ROOT=/path/to/project
 
 # Run in JupyterLab
@@ -369,12 +376,15 @@ All configuration uses the `LANGSTAGE_` prefix (the pre-rename `DEEPAGENT_` name
 | `LANGSTAGE_WORKSPACE_ROOT` | Working directory for agent (set before your agent is imported) | JupyterLab root | Optional |
 | `LANGSTAGE_JUPYTER_SERVER_URL` | Jupyter server URL | Auto-detected | Manual config only |
 | `LANGSTAGE_JUPYTER_TOKEN` | Jupyter auth token | Auto-generated | Optional: pins the launcher's token |
+| `LANGSTAGE_MODEL_NAME` | Default agent's model, as `provider:model` (`model.name`) | `anthropic:claude-sonnet-4-6` | Optional: to use another model or provider |
 | `LANGSTAGE_MODEL_TEMPERATURE` | Default agent's sampling temperature | `0.0` | Optional |
 | `LANGSTAGE_SAVE_BEFORE_TURN` | Save open notebooks before each turn (`jupyter.save_before_turn`) | `true` | Optional: `false` to leave saving to you |
 | `LANGSTAGE_ASK_BEFORE_RUN` | The default agent asks before it runs or deletes a cell (`jupyter.ask_before_run`) | `false` | Optional: `true` to approve each run |
-| `ANTHROPIC_API_KEY` | Anthropic API key | None | Required for default agent |
+| `ANTHROPIC_API_KEY` | Anthropic API key | None | Required for the default agent's Anthropic model |
 
 When using the `langstage-jupyter` launcher, `LANGSTAGE_JUPYTER_SERVER_URL` and `LANGSTAGE_JUPYTER_TOKEN` are automatically configured and don't need to be set. To pin the launcher's token, set `LANGSTAGE_JUPYTER_TOKEN` (or `jupyter.token` in `langstage.toml`). The launcher picks the token in this order: `--IdentityProvider.token`, then `LANGSTAGE_JUPYTER_TOKEN` (legacy `DEEPAGENT_JUPYTER_TOKEN`, with a deprecation notice), then `JUPYTER_TOKEN`, then a generated one. The `.env.example` placeholder `change-me` is refused (exit 64), so a copied example never pins a guessable token.
+
+The default agent can use another provider. Set `LANGSTAGE_MODEL_NAME`, that provider's API key, and install its LangChain package, for example `pip install langchain-openai` for `LANGSTAGE_MODEL_NAME=openai:gpt-4o-mini` with `OPENAI_API_KEY`.
 
 `LANGSTAGE_MODEL_TEMPERATURE` must be a finite number from 0 up to the provider's maximum (1 for Anthropic, 2 for OpenAI and Gemini). Any other value is ignored with a `note:` and the default `0.0` is used.
 

@@ -779,6 +779,55 @@ test('no respond control when the interrupt does not allow it', async ({ page })
   await expect(card.locator('.deepagents-respond-btn')).toHaveCount(0);
 });
 
+// ── gh #252: text typed on a cell's card never passes for the cell's output ──────────
+
+test('a cell card has no Respond, and Reject sends the typed reason', async ({ page }) => {
+  // What `interrupt_on={"execute_cell": True}` in a custom agent sends.
+  await stubStream(page, CHAT_URL, [
+    {
+      status: 'interrupt',
+      interrupt: {
+        action_requests: [
+          { name: 'execute_cell', args: { notebook_path: 'a.ipynb', cell_index: 0 } }
+        ],
+        review_configs: [],
+        allowed_decisions: ['reject', 'edit', 'respond', 'approve'],
+        hitl: true
+      }
+    },
+    { status: 'complete', outcome: 'interrupted' }
+  ]);
+  const resumeBodies: any[] = [];
+  await page.route(RESUME_URL, route => {
+    resumeBodies.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: `data: ${JSON.stringify({ status: 'complete', outcome: 'complete' })}\n\n`
+    });
+  });
+  await sendInHealthyChat(page, 'run it');
+
+  const card = page.locator('.deepagents-interrupt');
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card.locator('.deepagents-respond-btn')).toHaveCount(0);
+  await expect(card.locator('.deepagents-approve-btn')).toBeVisible();
+  // The buttons wrap instead of running past the card's edge in a narrow sidebar (gh #230).
+  const right = async (selector: string) => {
+    const box = (await page.locator(selector).first().boundingBox())!;
+    return box.x + box.width;
+  };
+  expect(await right('.deepagents-interrupt .deepagents-edit-btn')).toBeLessThanOrEqual(
+    await right('.deepagents-interrupt')
+  );
+  await card.getByLabel('Reason for rejecting').fill('use a bar chart instead');
+  await card.locator('.deepagents-reject-btn').click();
+  await expect.poll(() => resumeBodies.length).toBe(1);
+  expect(resumeBodies[0].decisions).toEqual([
+    { type: 'reject', message: 'use a bar chart instead' }
+  ]);
+});
+
 test('a plain-string request shows as its text', async ({ page }) => {
   await stubStream(page, CHAT_URL, askInterrupt(['respond'], 'Which branch should I use?'));
   await sendInHealthyChat(page, 'ask me');

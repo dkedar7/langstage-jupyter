@@ -5,11 +5,12 @@ import {
   answerLabel,
   displayArgs,
   editDecisions,
+  offersRespond,
   respondDecisions,
   summarizeActions,
   uniformDecisions
 } from '../../src/interrupt';
-import { attachResult, resultText, SSELineBuffer, TurnAccumulator } from '../../src/stream';
+import { attachResult, resultText, SSELineBuffer, toolBadge, TurnAccumulator } from '../../src/stream';
 import {
   needsSave,
   saveBeforeTurn,
@@ -53,6 +54,16 @@ test.describe('tool results (gh #222)', () => {
     expect([second.result, second.failed]).toEqual(['KeyError: region', true]);
     // React state already holds the earlier snapshot, so it must not change.
     expect(before.toolCalls[1].result).toBeUndefined();
+  });
+
+  test('a call the user rejected says so, not that it failed (gh #230)', () => {
+    const badge = (text: string, status: string) =>
+      toolBadge(attachResult(calls, result('c2', text, status))![1]);
+    expect(badge('User rejected the tool call for `execute_cell` with id c2.', 'error')).toBe(
+      'rejected'
+    );
+    expect(badge('KeyError: region', 'error')).toBe('failed');
+    expect(badge('ran it', 'success')).toBeUndefined();
   });
 
   test('a result for a call that is not there, or has one, attaches to nothing', () => {
@@ -226,6 +237,26 @@ test.describe('respondDecisions (gh #173)', () => {
     expect(respondDecisions([], 'yes')).toEqual([{ type: 'respond', message: 'yes' }]);
   });
 
+  test('a cell asked about next to a question is rejected, not answered (gh #252)', () => {
+    expect(respondDecisions([{ name: 'execute_cell' }, { name: 'ask_user' }], 'Acme')).toEqual([
+      { type: 'reject' },
+      { type: 'respond', message: 'Acme' }
+    ]);
+  });
+
+  test('a card that only runs or deletes cells offers no Respond (gh #252)', () => {
+    const all = ['approve', 'edit', 'reject', 'respond'];
+    expect(offersRespond([{ name: 'execute_cell' }], all)).toBe(false);
+    expect(offersRespond([{ name: 'execute_cell' }, { name: 'delete_cell' }], all)).toBe(false);
+    expect(offersRespond([{ name: 'ask_user' }], all)).toBe(true);
+    expect(offersRespond([{ name: 'execute_cell' }, { name: 'ask_user' }], all)).toBe(true);
+    expect(offersRespond(['Which branch?'], all)).toBe(true);
+    expect(offersRespond([], all)).toBe(true);
+    expect(offersRespond([{ name: 'ask_user' }], ['approve', 'reject'])).toBe(false);
+    // Without Reject the text would have nowhere to go.
+    expect(offersRespond([{ name: 'execute_cell' }], ['approve', 'respond'])).toBe(true);
+  });
+
   test('blank text answers nothing', () => {
     expect(respondDecisions([{ action: 'a' }], '   ')).toEqual([]);
   });
@@ -240,6 +271,14 @@ test.describe('approve, reject and edit decisions (gh #175)', () => {
   test('approve and reject answer every action request', () => {
     expect(uniformDecisions(two, 'approve')).toEqual([{ type: 'approve' }, { type: 'approve' }]);
     expect(uniformDecisions(two, 'reject')).toEqual([{ type: 'reject' }, { type: 'reject' }]);
+  });
+
+  test('a reject carries the reason to every request, trimmed (gh #252)', () => {
+    const why = { type: 'reject', message: 'use a bar chart' };
+    expect(uniformDecisions(two, 'reject', ' use a bar chart ')).toEqual([why, why]);
+    expect(uniformDecisions(two, 'reject', '  ')).toEqual([{ type: 'reject' }, { type: 'reject' }]);
+    expect(uniformDecisions([], 'approve', 'text')).toEqual([{ type: 'approve' }]);
+    expect(answerLabel([why])).toBe('Reject: use a bar chart');
   });
 
   test('a single decision when the interrupt lists no requests', () => {

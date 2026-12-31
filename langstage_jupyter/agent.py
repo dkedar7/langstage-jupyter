@@ -96,9 +96,12 @@ Assistant:
 
 # With ``ask_before_run`` on, these wait for the person. Only the code on the approval card
 # can run, so a cell written and run in one message would be refused: say so up front.
+# No "respond" (``True`` allows it): its text reaches the agent as the tool's own result, so
+# the agent believed a cell had run when it hadn't (gh #252). A reject can carry a message.
 interrupt_on = {}
 if config.ASK_BEFORE_RUN:
-    interrupt_on = {"execute_cell": True, "delete_cell": True}
+    decisions = {"allowed_decisions": ["approve", "edit", "reject"]}
+    interrupt_on = {"execute_cell": decisions, "delete_cell": decisions}
     system_prompt += """
 # Approval:
 - The user approves each `execute_cell` and `delete_cell` call and sees the cell's code first. Call them as usual; do not ask for permission in text.

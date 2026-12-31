@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Text typed on a cell's approval card can't pass for the cell's output** (gh #252).
+  **Respond** skipped the cell but told the agent it had run, with your text as its result.
+  The card for `execute_cell` and `delete_cell` no longer offers it, in any agent. To say why
+  you reject, or what to do instead, type it before you press **Reject**: the agent is told the
+  cell didn't run, with your words. Tools that ask you something keep Respond.
+- **Editing an approval can't run a cell you weren't shown** (gh #230). Changing `cell_index`
+  in **Edit** ran the other cell at once. Now nothing runs, and the agent asks again with that
+  cell's code.
+- **Smaller fixes** (gh #230):
+  - A tool call you rejected says "rejected" on its card, not "failed".
+  - The approval card's **Edit** button is no longer cut off in a narrow sidebar.
+  - `execute_cell` gives the agent a progress bar as its last frame, not every frame, and at
+    most about 20,000 characters of output (the start and the end). The notebook keeps it all.
+  - Adding a cell to a notebook in format 4.4 or older no longer makes the file invalid.
+  - Two `--serve-check` runs started together no longer pick the same port.
+
+### Docs
+- The README's custom agent is called `graph` throughout, so its commands load it as written,
+  and `LANGSTAGE_MODEL_NAME` is in the settings table (gh #230).
+
 ## 0.6.74 - 2026-12-30
 
 ### Added

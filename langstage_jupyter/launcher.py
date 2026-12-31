@@ -274,6 +274,18 @@ def find_available_port(start_port=8888, max_attempts=None):
     )
 
 
+def _check_port():
+    """A free port for ``--serve-check``, picked by the system so that two checks started
+    together don't both take the first free one of the usual range."""
+    for _ in range(20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if _port_is_free(port):
+            return port
+    return find_available_port()
+
+
 def generate_token():
     """Generate a secure random token for Jupyter authentication."""
     return secrets.token_urlsafe(32)
@@ -479,7 +491,7 @@ def serve_check(agent_spec=None, *, boot_timeout=45.0, turn_timeout=60.0):
     import urllib.request
 
     spec = (agent_spec or "").strip() or DEMO_AGENT_SPEC
-    port = find_available_port()
+    port = _check_port()
     token = generate_token()
     base = f"http://localhost:{port}/{SERVE_CHECK_ROUTE}"
 
@@ -503,6 +515,9 @@ def serve_check(agent_spec=None, *, boot_timeout=45.0, turn_timeout=60.0):
             sys.executable, "-m", "jupyter_server",
             "--no-browser",
             f"--ServerApp.port={port}",
+            # Fail on a port taken meanwhile. Jupyter would move to the next one, and the
+            # check would wait on whoever took this one.
+            "--ServerApp.port_retries=0",
             f"--ServerApp.token={token}",
             "--ServerApp.open_browser=False",
             # CI runners and Docker images commonly run as root, and jupyter_server
