@@ -100,3 +100,15 @@ def test_custom_agent_example_binds_the_notebook_tools(tmp_path, monkeypatch):
     wanted = {getattr(t, "name", None) or t.__name__ for t in NOTEBOOK_TOOLS}
     assert len(wanted) == 9
     assert wanted <= bound, f"missing notebook tools: {sorted(wanted - bound)}"
+
+
+def test_custom_agent_example_has_no_respond_for_a_cell(monkeypatch):
+    """gh #252: ``True`` also allows respond, which reports a skipped cell as run."""
+    import deepagents
+
+    seen = {}
+    monkeypatch.setattr(deepagents, "create_deep_agent", lambda **kw: seen.update(kw))
+    exec(_CUSTOM_AGENT_EXAMPLE, {})
+    assert seen["interrupt_on"] == {
+        "execute_cell": {"allowed_decisions": ["approve", "edit", "reject"]}
+    }

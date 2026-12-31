@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Text typed on a cell's approval card can't pass for the cell's output** (gh #252).
+  **Respond** skipped the cell but told the agent it had run, with your text as its result.
+  The card for `execute_cell` and `delete_cell` no longer offers it, in any agent. To say why
+  you reject, or what to do instead, type it before you press **Reject**: the agent is told the
+  cell didn't run, with your words. Tools that ask you something keep Respond.
+
 ## 0.6.74 - 2026-12-30
 
 ### Added

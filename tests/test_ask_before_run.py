@@ -130,6 +130,25 @@ def test_on_reject_runs_nothing(default_agent, tool):
     assert ran == []
 
 
+@pytest.mark.parametrize("tool", list(CALLS))
+def test_on_a_typed_reply_cannot_pass_for_the_cells_output(default_agent, tool):
+    """gh #252: Respond made the typed text the call's successful result."""
+    module, ran = default_agent(True, tool)
+    out = module.agent.invoke({"messages": [("user", "go")]}, CFG)
+    [config_] = out["__interrupt__"][0].value["review_configs"]
+    assert config_["allowed_decisions"] == ["approve", "edit", "reject"]
+
+
+def test_on_the_agent_reads_why_a_call_was_rejected(default_agent):
+    module, ran = default_agent(True, "execute_cell")
+    module.agent.invoke({"messages": [("user", "go")]}, CFG)
+    why = [{"type": "reject", "message": "use a bar chart instead"}]  # what the sidebar sends
+    out = module.agent.invoke(Command(resume={"decisions": why}), CFG)
+    [result] = [m for m in out["messages"] if m.type == "tool"]
+    assert ran == [] and result.status == "error"
+    assert "rejected" in result.content and "use a bar chart instead" in result.content
+
+
 def test_off_runs_without_asking(default_agent):
     module, ran = default_agent(False, "execute_cell")
     out = module.agent.invoke({"messages": [("user", "go")]}, CFG)

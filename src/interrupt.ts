@@ -87,19 +87,45 @@ export interface RespondDecision {
 }
 
 /**
+ * Tools that act on a cell. `respond` makes the typed text the tool's own result, so the
+ * agent would believe the cell ran (gh #252).
+ */
+const CELL_TOOLS = ['execute_cell', 'delete_cell'];
+
+const isCellTool = (action: ActionSummary) => CELL_TOOLS.includes(action.name);
+
+/**
+ * Whether the card offers Respond. Not when it only asks to run or delete cells, which a
+ * custom agent's `interrupt_on={"execute_cell": True}` allows: Reject takes the text there.
+ */
+export function offersRespond(actionRequests: unknown, allowed: string[]): boolean {
+  return (
+    allowed.includes('respond') &&
+    !(allowed.includes('reject') && summarizeActions(actionRequests).every(isCellTool))
+  );
+}
+
+/**
  * Answer an interrupt with `text`: one `respond` decision per action request (a
  * single one when the interrupt lists none), the shape the web app sends
- * (langstage#195). Blank text answers nothing, so it returns no decisions.
+ * (langstage#195). A cell to run, asked about next to a question, is rejected: the text
+ * answers the question (gh #252). Blank text answers nothing, so it returns no decisions.
  */
-export function respondDecisions(actionRequests: unknown, text: string): RespondDecision[] {
+export function respondDecisions(
+  actionRequests: unknown,
+  text: string
+): (RespondDecision | ActionDecision)[] {
   const message = text.trim();
   if (!message) {
     return [];
   }
-  return Array.from({ length: requestCount(actionRequests) }, () => ({
-    type: 'respond' as const,
-    message
-  }));
+  const actions = summarizeActions(actionRequests);
+  const asks = !actions.every(isCellTool);
+  return Array.from({ length: requestCount(actionRequests) }, (_, i) =>
+    asks && actions[i] && isCellTool(actions[i])
+      ? { type: 'reject' as const }
+      : { type: 'respond' as const, message }
+  );
 }
 
 /** An approve, reject or edit decision for one action request (gh #175). */
@@ -109,6 +135,8 @@ export interface ActionDecision {
   edited_action?: { name: string; args: Record<string, unknown> };
   /** The same edited args, for a custom `interrupt()` graph that reads them here. */
   args?: Record<string, unknown>;
+  /** Why a `reject` was chosen. The agent reads it with the rejection. */
+  message?: string;
 }
 
 function requestCount(actionRequests: unknown): number {
@@ -119,13 +147,17 @@ function requestCount(actionRequests: unknown): number {
  * Approve or reject everything the interrupt asks about: one decision per action
  * request (a single one when it lists none). HumanInTheLoopMiddleware raises when an
  * interrupt reviewing several tool calls gets fewer decisions than requests; the web
- * app sends one per request (gh #175).
+ * app sends one per request (gh #175). `reason` is what the user typed with a reject.
  */
 export function uniformDecisions(
   actionRequests: unknown,
-  type: 'approve' | 'reject'
+  type: 'approve' | 'reject',
+  reason = ''
 ): ActionDecision[] {
-  return Array.from({ length: requestCount(actionRequests) }, () => ({ type }));
+  const message = reason.trim();
+  return Array.from({ length: requestCount(actionRequests) }, () =>
+    type === 'reject' && message ? { type, message } : { type }
+  );
 }
 
 /**
@@ -167,7 +199,10 @@ export function answerLabel(decisions: ReadonlyArray<{ type: string; message?: s
     return 'Approve with edits';
   }
   if (types.has('respond')) {
-    return `Respond: ${decisions[0].message ?? ''}`;
+    return `Respond: ${decisions.find(d => d.type === 'respond')?.message ?? ''}`;
   }
-  return types.has('reject') ? 'Reject' : 'Approve';
+  if (types.has('reject')) {
+    return decisions[0].message ? `Reject: ${decisions[0].message}` : 'Reject';
+  }
+  return 'Approve';
 }

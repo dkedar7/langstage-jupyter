@@ -255,7 +255,8 @@ agent = create_deep_agent(
     backend=FilesystemBackend(root_dir=workspace, virtual_mode=True),
     checkpointer=MemorySaver(),
     tools=[*NOTEBOOK_TOOLS],  # add your own tools too, e.g. [*NOTEBOOK_TOOLS, my_tool]
-    interrupt_on={"execute_cell": True},  # ask me before running a cell
+    # Ask me before running a cell
+    interrupt_on={"execute_cell": {"allowed_decisions": ["approve", "edit", "reject"]}},
 )
 ```
 
@@ -263,11 +264,16 @@ agent = create_deep_agent(
 
 `interrupt_on` names the tools that wait for you. With `execute_cell` in it, the sidebar shows
 the cell's code with **Approve**, **Edit** and **Reject**, and the cell runs only if you
-approve. If the cell changes before you answer, the sidebar shows the new code and asks again.
+approve. To say why you reject, or what to do instead, type it before you press **Reject**: the
+agent is told that the cell didn't run, with your words. If the cell changes before you answer, the sidebar shows the new code and asks again.
 Only the code you saw can run: if the agent changes the notebook and runs the cell in one
 message, the run is refused and it has to ask again.
-Add `"delete_cell": True`, `"modify_cell": True` or any other tool the same way, or remove the
-line to let the agent run cells on its own.
+Add `delete_cell`, `modify_cell` or any other tool the same way, or remove the line to let the
+agent run cells on its own.
+
+`"some_tool": True` also allows **Respond**, which sends your text to the agent as the tool's
+result without running the tool. Use it for a tool that asks you something. The sidebar never
+offers it for `execute_cell` and `delete_cell`, where the agent would think the cell ran.
 
 **The default agent doesn't ask** unless you turn it on. It then waits before it runs or deletes
 a cell:

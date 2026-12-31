@@ -12,6 +12,7 @@ import {
   answerLabel,
   displayArgs,
   editDecisions,
+  offersRespond,
   respondDecisions,
   summarizeActions,
   uniformDecisions
@@ -57,6 +58,8 @@ interface InterruptData {
    * HumanInterrupt list shape has no review_configs at all, so this is the field to read.
    */
   allowed_decisions?: string[];
+  /** The request comes from HumanInTheLoopMiddleware, whose reject can carry a message. */
+  hitl?: boolean;
   /** The code of each action's cell, when the action names one by index (gh #246). */
   cell_previews?: (CellPreview | null)[];
   /** An approved cell changed after it was shown, so the approval is asked again. */
@@ -93,7 +96,7 @@ interface Decision {
   /** An `edit` decision's replacement call (gh #175). */
   edited_action?: { name: string; args: Record<string, unknown> };
   explanation?: string;
-  /** A `respond` decision's answer to the agent's question (gh #173). */
+  /** A `respond` decision's answer (gh #173), or why a `reject` was chosen (gh #252). */
   message?: string;
 }
 
@@ -114,12 +117,15 @@ interface InterruptCardProps {
  * The approval card for one interrupt: what the agent asks, and a control for each
  * decision the interrupt allows. When `respond` is allowed (the agent asked the user
  * something), it shows the question and a text field with a Respond button, like the
- * web app (gh #173, langstage#195).
+ * web app (gh #173, langstage#195). Otherwise the text field takes a reason for a Reject.
  */
 const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDecide }) => {
   const [response, setResponse] = useState('');
   const allowed = allowedDecisions(interrupt);
   const actions = summarizeActions(interrupt.action_requests);
+  const canRespond = offersRespond(interrupt.action_requests, allowed);
+  // A plain `interrupt()` gets `False` for a reject, with no room for a reason.
+  const canGiveReason = interrupt.hitl === true && allowed.includes('reject');
 
   // Edit request `idx`'s args in a prompt, then approve the rest (gh #175).
   const handleEdit = (idx: number) => {
@@ -205,7 +211,7 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
           </div>
         );
       })}
-      {allowed.includes('respond') && (
+      {canRespond && (
         <form
           className="deepagents-interrupt-respond"
           onSubmit={e => {
@@ -231,6 +237,19 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
           </button>
         </form>
       )}
+      {canGiveReason && !canRespond && (
+        <div className="deepagents-interrupt-respond">
+          <input
+            type="text"
+            className="deepagents-interrupt-response"
+            aria-label="Reason for rejecting (optional)"
+            placeholder="Reason, if you reject"
+            value={response}
+            onChange={e => setResponse(e.target.value)}
+            disabled={!active}
+          />
+        </div>
+      )}
       <div className="deepagents-action-decisions">
         {allowed.includes('approve') && (
           <button
@@ -244,7 +263,15 @@ const InterruptCard: React.FC<InterruptCardProps> = ({ interrupt, active, onDeci
         {allowed.includes('reject') && (
           <button
             className="deepagents-decision-btn deepagents-reject-btn"
-            onClick={() => onDecide(uniformDecisions(interrupt.action_requests, 'reject'))}
+            onClick={() =>
+              onDecide(
+                uniformDecisions(
+                  interrupt.action_requests,
+                  'reject',
+                  canGiveReason ? response : ''
+                )
+              )
+            }
             disabled={!active}
           >
             Reject
