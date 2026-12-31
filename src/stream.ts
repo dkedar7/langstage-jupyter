@@ -46,6 +46,17 @@ export function attachResult(calls: ToolCall[] | undefined, frame: any): ToolCal
   return calls.map((c, i) => (i === index ? answered : c));
 }
 
+/**
+ * What a call's card says when it didn't simply work. A rejected call has an error status
+ * too, but nothing broke: the user stopped it.
+ */
+export function toolBadge(call: ToolCall): string | undefined {
+  if (!call.failed) {
+    return undefined;
+  }
+  return /^User rejected the tool call\b/.test(call.result ?? '') ? 'rejected' : 'failed';
+}
+
 /** One row of the agent's todo list. */
 export interface TodoItem {
   content: string;

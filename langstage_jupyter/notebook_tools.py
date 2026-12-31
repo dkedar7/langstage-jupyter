@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import itertools
 import os
 import posixpath
 import queue
@@ -214,7 +215,8 @@ def _check_approved(cell, action: str) -> None:
         raise NotebookToolError(
             f"nothing was {action}. The person approved other code than this cell holds now: "
             "the notebook changed after they were asked, for example by an earlier call in the "
-            "same message. Make this call again, on its own, so they can see the current code."
+            "same message, or they changed the call to name another cell. Make this call again, "
+            "on its own, so they can see the current code."
         )
 
 
@@ -950,7 +952,7 @@ def read_cell_outputs(
             "its outputs were cleared, or a run in JupyterLab has not been saved yet."
         )
     ran = f" (In[{count}])" if count is not None else ""
-    text = "\n".join(_output_text(o) for o in outputs) or "(no output)"
+    text = _outputs_text(outputs) or "(no output)"
     return (
         f"Saved outputs of cell [{idx}]{ran} in {notebook_path}, as of the notebook's "
         f"last save (the cell was not run now):\n{_clip(text, SAVED_OUTPUT_BUDGET)}"
@@ -987,6 +989,18 @@ def create_notebook(
     return f"Created new notebook at {notebook_path}"
 
 
+def _add_cell(nb: nbformat.NotebookNode, cell, cell_index: int) -> int:
+    """Put ``cell`` at ``cell_index`` (-1 appends) and return its index."""
+    if nb.get("nbformat_minor", 5) < 5:
+        cell.pop("id", None)  # cell ids came with nbformat 4.5; older files forbid them
+    if cell_index == -1:
+        cell_index = len(nb.cells)
+    elif not 0 <= cell_index <= len(nb.cells):
+        raise NotebookToolError(f"Cell index {cell_index} out of range (0-{len(nb.cells)})")
+    nb.cells.insert(cell_index, cell)
+    return cell_index
+
+
 @_notebook_tool
 def insert_code_cell(
     code: Annotated[str, "Python code for the cell"],
@@ -1003,15 +1017,7 @@ def insert_code_cell(
             "Create it first with create_notebook."
         )
 
-    new_cell = nbformat.v4.new_code_cell(source=code)
-    if cell_index == -1:
-        nb.cells.append(new_cell)
-        cell_index = len(nb.cells) - 1
-    else:
-        if cell_index < 0 or cell_index > len(nb.cells):
-            return f"Error: Cell index {cell_index} out of range (0-{len(nb.cells)})"
-        nb.cells.insert(cell_index, new_cell)
-
+    cell_index = _add_cell(nb, nbformat.v4.new_code_cell(source=code), cell_index)
     _save_notebook(nb, notebook_path)
     return f"Inserted code cell at index {cell_index} in {notebook_path}"
 
@@ -1037,15 +1043,7 @@ def insert_markdown_cell(
             "Create it first with create_notebook."
         )
 
-    new_cell = nbformat.v4.new_markdown_cell(source=text)
-    if cell_index == -1:
-        nb.cells.append(new_cell)
-        cell_index = len(nb.cells) - 1
-    else:
-        if cell_index < 0 or cell_index > len(nb.cells):
-            return f"Error: Cell index {cell_index} out of range (0-{len(nb.cells)})"
-        nb.cells.insert(cell_index, new_cell)
-
+    cell_index = _add_cell(nb, nbformat.v4.new_markdown_cell(source=text), cell_index)
     _save_notebook(nb, notebook_path)
     return f"Inserted markdown cell at index {cell_index} in {notebook_path}"
 
@@ -1334,8 +1332,8 @@ class _Run:
             output["metadata"] = metadata
 
     def summary(self) -> str:
-        texts = [_output_text(o) for o in self.outputs] + self.notes
-        return "\n".join(texts) if texts else "(no output)"
+        text = _clip(_outputs_text(self.outputs), RUN_OUTPUT_BUDGET)
+        return "\n".join([text, *self.notes] if text else self.notes) or "(no output)"
 
 
 # Terminal control sequences (CSI, e.g. ``\x1b[31m``): IPython colors every traceback and
@@ -1372,7 +1370,7 @@ def _output_text(output) -> str:
     so a missing field reads as empty instead of raising."""
     kind = output.get("output_type")
     if kind == "stream":
-        return _plain(f"[{output.get('name', 'stdout')}] {_text(output.get('text'))}")
+        return f"[{output.get('name', 'stdout')}] {_overwrite(_plain(_text(output.get('text'))))}"
     if kind == "execute_result":
         return _plain(_bundle_text(output.get("data", {})))
     if kind == "display_data":
@@ -1387,6 +1385,37 @@ def _output_text(output) -> str:
         )
     return f"[{kind or 'unknown'} output]"
 
+
+def _overwrite(text: str) -> str:
+    """``text`` as a terminal shows it: a carriage return goes back to the start of the
+    line, so a progress bar reads as its last frame."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    for i, line in enumerate(lines):
+        if "\r" in line:
+            shown = ""
+            for part in line.split("\r"):
+                shown = part + shown[len(part):]
+            lines[i] = shown.rstrip()
+    return "\n".join(lines)
+
+
+def _outputs_text(outputs) -> str:
+    """The text the agent reads for a cell's outputs. What one stream wrote in a row reads
+    as one text, however many messages it came in, so a progress bar is one line."""
+    texts: list[str] = []
+    for (kind, name), run in itertools.groupby(
+        outputs, lambda o: (o.get("output_type"), o.get("name"))
+    ):
+        if kind == "stream":
+            text = "".join(_text(o.get("text")) for o in run)
+            run = [{"output_type": kind, "name": name or "stdout", "text": text}]
+        texts += map(_output_text, run)
+    return "\n".join(texts)
+
+
+#: How much output text one ``execute_cell`` call returns, in characters. A cell that
+#: prints a whole table returned all of it, a million characters and more.
+RUN_OUTPUT_BUDGET = 20000
 
 #: How much saved-output text one ``read_cell_outputs`` call returns, in characters.
 #: Past it the middle is dropped: the start says what the cell was doing, and the end

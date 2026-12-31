@@ -98,6 +98,32 @@ def test_delete_removes_only_the_cell_shown(book):
     assert [c.source for c in nbformat.read(path, as_version=4).cells] == ["'keep'", "'safe'"]
 
 
+def test_an_edit_that_names_another_cell_does_not_run_it_unseen(book):
+    """gh #230: Edit wasn't checked, so changing ``cell_index`` ran a cell no card showed."""
+    path, ran = book
+    nb = nbformat.read(path, as_version=4)
+    nb.cells.append(nbformat.v4.new_code_cell("'other'"))
+    nbformat.write(nb, path)
+    w = _agent([_call("execute_cell", 1, cell_index=0)], [_call("execute_cell", 2, cell_index=1)])
+    list(w.execute(message="go", thread_id="t"))
+    action = {"name": "execute_cell", "args": {"notebook_path": NB, "cell_index": 1}}
+    frames = list(w.execute(decisions=[{"type": "edit", "edited_action": action}], thread_id="t"))
+    assert ran == [] and "nothing was run" in str(frames)
+    # The agent calls again, and the new card has that cell's code.
+    assert _shown(frames)[0]["source"] == "'other'"
+    list(w.execute(decisions=APPROVE, thread_id="t"))
+    assert ran == ["'other'"]
+
+
+def test_an_edit_that_keeps_the_cell_runs_it(book):
+    _, ran = book
+    w = _agent([_call("execute_cell", 1)])
+    list(w.execute(message="go", thread_id="t"))
+    action = {"name": "execute_cell", "args": {"notebook_path": NB, "cell_index": 0}}
+    list(w.execute(decisions=[{"type": "edit", "edited_action": action}], thread_id="t"))
+    assert ran == ["'safe'"]
+
+
 def test_an_unchanged_cell_runs_and_the_approval_is_used_once(book):
     _, ran = book
     w = _agent([_call("execute_cell", 1), _call("execute_cell", 2, cell_index=0)])

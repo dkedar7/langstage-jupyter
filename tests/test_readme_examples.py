@@ -7,7 +7,7 @@ not valid Python:
     tools=[...your_custom_tools...]
 
 `[...your_custom_tools...]` is a `SyntaxError`, so a newcomer who copied the
-block verbatim, pointed `LANGSTAGE_AGENT_SPEC=./my_agent.py:agent` at it, and
+block verbatim, pointed `LANGSTAGE_AGENT_SPEC=./my_agent.py:graph` at it, and
 launched got an agent that never loaded (`could not load agent: invalid
 syntax`) — on the primary "bring your own agent" onramp. The README frames the
 block as a complete file, so the placeholder read as real code.
@@ -60,7 +60,7 @@ def test_custom_agent_example_loads_as_an_agent(tmp_path, monkeypatch):
     """#72: the documented file loads via the launcher's own `file.py:attr` loader.
 
     Writes the README block verbatim to `my_agent.py` and resolves it exactly as
-    `langstage-jupyter -a ./my_agent.py:agent` does — through
+    `langstage-jupyter -a ./my_agent.py:graph` does — through
     `langstage_core.load_agent_spec` — asserting it yields the named graph.
     """
     from langstage_core import load_agent_spec
@@ -71,7 +71,7 @@ def test_custom_agent_example_loads_as_an_agent(tmp_path, monkeypatch):
     agent_file = tmp_path / "my_agent.py"
     agent_file.write_text(_CUSTOM_AGENT_EXAMPLE, encoding="utf-8")
 
-    graph = load_agent_spec(f"{agent_file}:agent")
+    graph = load_agent_spec(f"{agent_file}:graph")
 
     # The name the README sets, and a graph that could actually run a turn.
     assert getattr(graph, "name", None) == "my-custom-agent"
@@ -94,7 +94,7 @@ def test_custom_agent_example_binds_the_notebook_tools(tmp_path, monkeypatch):
     agent_file = tmp_path / "my_agent_tools.py"
     agent_file.write_text(_CUSTOM_AGENT_EXAMPLE, encoding="utf-8")
 
-    graph = load_agent_spec(f"{agent_file}:agent")
+    graph = load_agent_spec(f"{agent_file}:graph")
 
     bound = set(graph.nodes["tools"].bound.tools_by_name)
     wanted = {getattr(t, "name", None) or t.__name__ for t in NOTEBOOK_TOOLS}
@@ -112,3 +112,8 @@ def test_custom_agent_example_has_no_respond_for_a_cell(monkeypatch):
     assert seen["interrupt_on"] == {
         "execute_cell": {"allowed_decisions": ["approve", "edit", "reject"]}
     }
+
+
+def test_the_readme_uses_one_name_for_the_custom_agent():
+    """gh #230: the example exported ``agent`` while most commands loaded ``:graph``."""
+    assert set(re.findall(r"my_agent\.py:(\w+)", _README)) == {"graph"}

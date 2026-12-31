@@ -17,7 +17,14 @@ import {
   summarizeActions,
   uniformDecisions
 } from './interrupt';
-import { attachResult, SSELineBuffer, TodoItem, ToolCall, TurnAccumulator } from './stream';
+import {
+  attachResult,
+  SSELineBuffer,
+  TodoItem,
+  toolBadge,
+  ToolCall,
+  TurnAccumulator
+} from './stream';
 import type { IRenderMime } from '@jupyterlab/rendermime';
 import { AssistantMarkdown } from './markdown';
 import { Send, RotateCw, Trash2, Square, Circle, CheckCircle2, ArrowRight } from 'lucide-react';
@@ -1018,7 +1025,9 @@ const ChatComponent: React.FC<ChatComponentProps> = ({ shell, browserFactory, la
                         <summary className="deepagents-tool-call-summary">
                           {toolCall.name}
                           {toolCall.failed && (
-                            <span className="deepagents-tool-call-failed">failed</span>
+                            <span className="deepagents-tool-call-failed">
+                              {toolBadge(toolCall)}
+                            </span>
                           )}
                         </summary>
                         <div className="deepagents-tool-call-args">

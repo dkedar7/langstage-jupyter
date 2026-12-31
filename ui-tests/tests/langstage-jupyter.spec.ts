@@ -812,6 +812,14 @@ test('a cell card has no Respond, and Reject sends the typed reason', async ({ p
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card.locator('.deepagents-respond-btn')).toHaveCount(0);
   await expect(card.locator('.deepagents-approve-btn')).toBeVisible();
+  // The buttons wrap instead of running past the card's edge in a narrow sidebar (gh #230).
+  const right = async (selector: string) => {
+    const box = (await page.locator(selector).first().boundingBox())!;
+    return box.x + box.width;
+  };
+  expect(await right('.deepagents-interrupt .deepagents-edit-btn')).toBeLessThanOrEqual(
+    await right('.deepagents-interrupt')
+  );
   await card.getByLabel('Reason for rejecting').fill('use a bar chart instead');
   await card.locator('.deepagents-reject-btn').click();
   await expect.poll(() => resumeBodies.length).toBe(1);

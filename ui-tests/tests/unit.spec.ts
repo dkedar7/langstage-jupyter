@@ -10,7 +10,7 @@ import {
   summarizeActions,
   uniformDecisions
 } from '../../src/interrupt';
-import { attachResult, resultText, SSELineBuffer, TurnAccumulator } from '../../src/stream';
+import { attachResult, resultText, SSELineBuffer, toolBadge, TurnAccumulator } from '../../src/stream';
 import {
   needsSave,
   saveBeforeTurn,
@@ -54,6 +54,16 @@ test.describe('tool results (gh #222)', () => {
     expect([second.result, second.failed]).toEqual(['KeyError: region', true]);
     // React state already holds the earlier snapshot, so it must not change.
     expect(before.toolCalls[1].result).toBeUndefined();
+  });
+
+  test('a call the user rejected says so, not that it failed (gh #230)', () => {
+    const badge = (text: string, status: string) =>
+      toolBadge(attachResult(calls, result('c2', text, status))![1]);
+    expect(badge('User rejected the tool call for `execute_cell` with id c2.', 'error')).toBe(
+      'rejected'
+    );
+    expect(badge('KeyError: region', 'error')).toBe('failed');
+    expect(badge('ran it', 'success')).toBeUndefined();
   });
 
   test('a result for a call that is not there, or has one, attaches to nothing', () => {

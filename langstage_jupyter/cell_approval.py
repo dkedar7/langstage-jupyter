@@ -114,7 +114,18 @@ class CellApprovals:
             if any(shown):
                 now = [cell_preview(a) for a in interrupt["action_requests"]]
                 for d, a, b, action in zip(mine, shown, now, interrupt["action_requests"]):
-                    if not a or not isinstance(d, dict) or d.get("type") not in ("approve", "accept"):
+                    if not a or not isinstance(d, dict):
+                        continue
+                    if d.get("type") == "edit":
+                        # An edit can name another cell. Its code wasn't on the card, so the
+                        # tool refuses it, and the agent's next call shows it (gh #230).
+                        edited = d.get("edited_action") or {}
+                        args = edited.get("args") or {}
+                        approved.append((_call_key(
+                            edited.get("name"), args.get("notebook_path"), args.get("cell_index", -1)
+                        ), a))
+                        continue
+                    if d.get("type") not in ("approve", "accept"):
                         continue
                     if a != b:
                         changed = interrupt["cell_changed"] = True
