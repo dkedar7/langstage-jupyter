@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.75 - 2027-01-01
 
 ### Fixed
+- **A cell runs in its own notebook's kernel after a rename** (gh #255). Rename
+  `Untitled.ipynb`, create another notebook, and the agent ran the new one's cells in the first
+  one's kernel: it read and overwrote that notebook's variables and reported success.
 - **Text typed on a cell's approval card can't pass for the cell's output** (gh #252).
   **Respond** skipped the cell but told the agent it had run, with your text as its result.
   The card for a tool that runs or changes a notebook no longer offers it, in any agent. To say why
