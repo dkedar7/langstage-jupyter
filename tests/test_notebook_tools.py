@@ -332,6 +332,19 @@ def test_a_dead_cached_kernel_client_is_replaced(fake_kernel):
     assert first.stopped and second.waited
 
 
+def test_a_path_that_names_another_notebook_now_gets_its_kernel(fake_kernel, monkeypatch):
+    """gh #255: rename Untitled.ipynb, create a new one, and the first kernel is still alive."""
+    sessions = {"Untitled.ipynb": "first"}
+    monkeypatch.setattr(nt, "start_notebook_kernel", lambda p: sessions[p])
+    first = nt._connect_kernel("Untitled.ipynb")
+
+    sessions.update({"analysis.ipynb": "first", "Untitled.ipynb": "second"})
+    second = nt._connect_kernel("Untitled.ipynb")
+    assert second is not first and first.stopped
+    assert nt._connect_kernel("Untitled.ipynb") is second
+    assert nt._connect_kernel("analysis.ipynb") is not second
+
+
 # ── kernel lookup: EXACT path, never substring (gh #96) ──────────────
 
 

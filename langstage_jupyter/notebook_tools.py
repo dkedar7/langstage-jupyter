@@ -71,6 +71,9 @@ _INTERRUPT_GRACE = 10.0
 #: notebook_path -> BlockingKernelClient (validated for liveness before reuse).
 kernel_clients: dict[str, BlockingKernelClient] = {}
 
+#: notebook_path -> id of the kernel its cached client is attached to.
+_client_kernels: dict[str, str] = {}
+
 
 class NotebookNotFound(Exception):
     """The notebook doesn't exist (in the server's root, or on disk)."""
@@ -813,7 +816,7 @@ def _await_ready(client: BlockingKernelClient, timeout: float) -> None:
 def _connect_kernel(notebook_path: str) -> BlockingKernelClient:
     """Return a *ready* kernel client for the notebook, reusing a live cached one.
 
-    Two fixes live here:
+    Three fixes live here:
 
     * readiness — the old code called ``start_channels()`` and executed immediately.
       The iopub SUB subscription isn't established synchronously (ZMQ slow-joiner),
@@ -824,12 +827,16 @@ def _connect_kernel(notebook_path: str) -> BlockingKernelClient:
       round-trip first.
     * liveness — the cache was never invalidated, so restarting the kernel from the
       JupyterLab UI left a dead client behind and every later execute hung.
+    * which kernel — a path isn't a notebook for good: rename ``Untitled.ipynb``, create
+      another, and the cached client was still the first one's. The server is asked every
+      time, and a client attached to another kernel isn't reused (gh #255).
     """
     key = _session_key(notebook_path)  # one cached client per notebook (gh #187)
+    kernel_id = start_notebook_kernel(notebook_path)
     client = kernel_clients.get(key)
     if client is not None:
         try:
-            if client.is_alive():
+            if _client_kernels.get(key) == kernel_id and client.is_alive():
                 return client
         except Exception:  # noqa: BLE001 - a dead client can fail in many ways
             pass
@@ -839,12 +846,12 @@ def _connect_kernel(notebook_path: str) -> BlockingKernelClient:
             pass
         kernel_clients.pop(key, None)
 
-    kernel_id = start_notebook_kernel(notebook_path)
     client = BlockingKernelClient()
     client.load_connection_file(find_connection_file(kernel_id))
     client.start_channels()
     _await_ready(client, KERNEL_READY_TIMEOUT)
     kernel_clients[key] = client
+    _client_kernels[key] = kernel_id
     return client
 
 
